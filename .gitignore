@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Model weights (downloaded; see README)
+models/
+
+# Recordings, session CSVs and calibrations (personal data - keep local)
+runs/
+*.mp4
+*.avi
