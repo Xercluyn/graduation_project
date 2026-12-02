@@ -90,6 +90,49 @@ the per-seat results CSV holds anonymous seat ids only.
 Per-student results describe behaviour seen by one camera with simple rules; they are a conversation starter
 for the teacher, not a grade.
 
+## Seating experiment (MBTI)
+
+Purpose: test whether an MBTI-based seat change improves the class atmosphere, using this system as the
+measuring tool. **MBTI is self-reported** by students through a friend's MBTI web system; it is **never
+inferred from video**. Only consenting students take part, and analysis files use a pseudonymous
+`student_id` (no real names).
+
+Protocol:
+
+1. **Baseline (2-3 lessons):** record with the current seating and `--seats`; for each lesson write a
+   seating file `seat_id,student_id` (e.g. `A3,s017`).
+2. **Seat change:** split the tables into a treatment section (MBTI-based seating) and a control section
+   (random seating), then generate the next layout:
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B --mode mbti
+   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section C,D --mode random --seed 1
+   ```
+
+3. **After (2-3 lessons):** record again the same way.
+4. **Compare:** list the lessons in `experiment.json` (paths relative to it):
+
+   ```json
+   {"treatment": ["A", "B"], "control": ["C", "D"],
+    "sessions": [
+      {"seats_csv": "l1.class.seats.csv", "seating_csv": "l1.seating.csv", "phase": "before"},
+      {"seats_csv": "l2.class.seats.csv", "seating_csv": "l2.seating.csv", "phase": "before"},
+      {"seats_csv": "l3.class.seats.csv", "seating_csv": "l3.seating.csv", "phase": "after"},
+      {"seats_csv": "l4.class.seats.csv", "seating_csv": "l4.seating.csv", "phase": "after"}]}
+   ```
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.classlevel.compare runs/experiment/experiment.json
+   ```
+
+   Output: `compare_groups.csv` (per group and phase), `compare_students.csv` (per student, before/after,
+   paired difference), `compare.png`, and a printed difference-in-differences on `attentive_of_judged`
+   ((treatment after - before) - (control after - before)) with a bootstrap 95% CI over lessons.
+
+Limitations to state in the thesis: changing seats needs the **teacher's OK**; MBTI has limited test-retest
+reliability; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
+lessons per phase), and lesson content differs between lessons (the control section is there to absorb that).
+
 ## Usage (Stage 1: single-person webcam self-test)
 
 **Calibrate and track live** (webcam 0):
@@ -177,6 +220,8 @@ in the empty classroom:
 - `attention/classlevel/report.py`: class-level plot with lesson events; per-student heatmap and table
 - `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
 - `attention/classlevel/seatmap.py`: click tool to make the seat map (`--auto` pre-fill)
+- `attention/classlevel/roster.py`, `seating.py`: consenting MBTI roster and MBTI-balanced / random seating
+- `attention/classlevel/compare.py`: seating experiment, before/after per group and student, DiD + bootstrap CI
 
 ## Roadmap
 
@@ -190,3 +235,5 @@ in the empty classroom:
    Align with lesson events, post-lesson report, validate against quizzes or self-reports.
 5. **Stage 5**: improve per-student accuracy for volunteers (per-seat calibration from
    `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.
+6. **Seating experiment**: MBTI-based (self-reported) seat change in treatment tables vs random in control
+   tables, measured before/after with `attention.classlevel.compare` (needs the teacher's OK).
