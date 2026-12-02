@@ -54,12 +54,22 @@ def test_yaw_above_tolerance_is_unknown():
     assert label_person(k, thresholds=ClassThresholds(facing_yaw=0.6)) == State.ATTENTIVE
 
 
-def test_phone_is_distracted_even_if_facing():
-    assert label_person(facing(), ["cell phone"]) == State.DISTRACTED
+def test_phone_does_not_change_facing_front():
+    assert label_person(facing(), ["cell phone"]) == State.ATTENTIVE
 
 
-def test_phone_with_unusable_head_is_distracted():
-    assert label_person(np.zeros((17, 3)), ["cell phone", "laptop"]) == State.DISTRACTED
+def test_phone_with_unusable_head_is_unknown():
+    assert label_person(np.zeros((17, 3)), ["cell phone", "laptop"]) == State.UNKNOWN
+
+
+def test_head_down_with_phone_is_unknown():
+    assert label_person(head_down(), ["cell phone"]) == State.UNKNOWN
+
+
+def test_never_distracted():
+    for objs in ([], ["cell phone"], ["laptop"], ["cell phone", "laptop"]):
+        for k in (facing(), head_down(), np.zeros((17, 3))):
+            assert label_person(k, objs) != State.DISTRACTED
 
 
 def test_unusable_head_is_unknown():

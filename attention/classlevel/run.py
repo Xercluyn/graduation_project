@@ -1,5 +1,5 @@
 """Class-level atmosphere from one camera: share of the class facing the front, head down,
-on a phone, or unknown, per time window.
+or unknown (own laptop/phone, profile), per time window.
 
     python -m attention.classlevel.run --source lesson.mp4
     python -m attention.classlevel.run --source rtsp://user:pass@192.168.x.x:554/stream1 --max-seconds 5400

@@ -21,8 +21,9 @@ curl.exe -L -o models/face_landmarker.task https://storage.googleapis.com/mediap
 ## Class-level atmosphere (main path)
 
 The main output is **class-level**: per time window, the share of detected students who are facing the
-front (`attentive`), have their head down (`head_down`), have a phone (`distracted`), or can't be judged
-(`unknown`, e.g. looking at their own laptop in profile). No identities and no per-student calibration.
+front (`attentive`), have their head down (`head_down`), or can't be judged (`unknown`, e.g. looking at their own laptop or
+phone; phones are not counted as distraction because students also use them for learning). The
+`distracted` column is kept in the CSVs but is always 0 for now. No identities and no per-student calibration.
 
 **Camera:** one TP-Link Tapo C210 (3MP, pan/tilt) placed openly among the equipment on the teacher's table,
 aimed down the room. Students sit sideways along long tables, so turning toward the teacher means turning

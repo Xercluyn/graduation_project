@@ -7,13 +7,16 @@ teacher/front. "Facing the camera" therefore means "facing the front", with no
 per-student calibration (impossible to collect for a whole class).
 
 Rules, in order:
-  1. phone associated with the person          -> DISTRACTED
-  2. head keypoints unusable                   -> UNKNOWN
-  3. head down (pitch high or head low over the shoulders)
-       with a laptop                           -> UNKNOWN (own laptop: coursework or not?)
+  1. head keypoints unusable                   -> UNKNOWN
+  2. head down (pitch high or head low over the shoulders)
+       with a laptop or phone                  -> UNKNOWN (own device: coursework or not?)
        otherwise                               -> HEAD_DOWN (writing, reading, sleeping)
-  4. both eyes visible and nose centred between the ears -> ATTENTIVE (facing the front)
-  5. otherwise (profile, looking at own laptop or a neighbour) -> UNKNOWN
+  3. both eyes visible and nose centred between the ears -> ATTENTIVE (facing the front)
+  4. otherwise (profile, looking at own laptop or a neighbour) -> UNKNOWN
+
+Phones are NOT treated as distraction (decided 2026-12-02): students also use them for
+learning, so a phone counts like a laptop. DISTRACTED is never produced here; the column is
+kept in the CSVs (always 0) so the file format stays stable.
 
 Thresholds are global and meant to be tuned on recordings (`ClassThresholds.load`).
 """
@@ -29,6 +32,10 @@ import numpy as np
 
 from ..classifier import State
 from ..sideview.features import L_EYE, MIN_CONF, R_EYE, extract_side_features
+
+
+# Own devices: looking down at them may or may not be coursework.
+DEVICES = frozenset({"laptop", "cell phone"})
 
 
 @dataclass(frozen=True)
@@ -56,9 +63,6 @@ def label_person(
     thresholds: ClassThresholds = ClassThresholds(),
 ) -> State:
     labels = set(object_labels)
-    if "cell phone" in labels:
-        return State.DISTRACTED
-
     kpts = np.asarray(keypoints, dtype=float)
     features = extract_side_features(kpts)
     if features is None:
@@ -68,7 +72,7 @@ def label_person(
         features.head_height is not None and features.head_height <= thresholds.head_down_height
     )
     if head_down:
-        return State.UNKNOWN if "laptop" in labels else State.HEAD_DOWN
+        return State.UNKNOWN if labels & DEVICES else State.HEAD_DOWN
 
     both_eyes = kpts[L_EYE, 2] >= MIN_CONF and kpts[R_EYE, 2] >= MIN_CONF
     if both_eyes and abs(features.yaw) < thresholds.facing_yaw:
