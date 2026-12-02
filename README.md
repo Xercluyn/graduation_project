@@ -43,10 +43,11 @@ the same way as a fallback.
 - **Privacy:** laptop screens are visible from behind. Only keypoints and window shares are stored, never
   frames (unless `--debug-video` is used on your own test recordings).
 
-> **Status:** the labels in `attention/classlevel/label.py` currently assume a **front** camera ("face
-> toward the camera" = attentive). A **back-view mode** ("back of the head toward the camera" = attentive)
-> is next, built and tuned from a self-test recorded on the back cabinet (see "Recording side-view samples"
-> below). Until then, results from a back camera will mostly be `unknown`.
+> **Status:** pass **`--view back`** to the runner for this camera. In back view, "back of the head toward
+> the camera" (nose and eyes hidden, ears and shoulders visible) = attentive; a face visible toward the
+> camera means the student turned around. The default is `--view front` (camera at the teacher's end). The
+> back-view thresholds are **untuned defaults** until the self-test from the back cabinet is recorded (see
+> "Recording side-view samples" below); tune them and save them with `--thresholds`.
 
 1. Turn on your phone hotspot in **2.4 GHz** mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz)
    and set the camera up on it with the Tapo app. Keep the hotspot name/password fixed.
@@ -109,6 +110,42 @@ the per-seat results CSV holds anonymous seat ids only.
 
 Per-student results describe behaviour seen by one camera with simple rules; they are a conversation starter
 for the teacher, not a grade.
+
+## Behaviour / participation (per seat)
+
+With `--seats`, the runner also writes `<out>.behaviour.csv`: per seat and window, body-language signals from
+the same keypoints (no extra model). People not matched to a seat in the section are left out of all
+per-student outputs (they still count in the class-level shares).
+
+**Participation** (hand raising is not used — it is rare in this class): in a processed frame, a student
+participates when they **move little** (activity ≤ `--max-activity`, default 0.3) **and** their head faces
+**either their own laptop or the front/teacher**. The per-window `participation` is the share of *judged*
+frames (facing and activity both known) that meet this; it is empty when nothing could be judged.
+
+| Signal | Definition (per processed frame) |
+|---|---|
+| **Facing** | `front` = the attention label is attentive (facing the teacher/board); `laptop` = head in profile or down **with a laptop detected near the student**; `other` = turned around, profile without a laptop, or head down without a device (writing on paper, sleeping); `unknown` = head keypoints not usable. Reported as `facing_front_share` / `facing_laptop_share`. |
+| **Standing** | Head well above the seat's reference head position from the seat map (unknown without one). |
+| **Turned around** | Back view only: the face is visible toward the back camera (turned to people behind, or away from the front). |
+| **Posture** | `mean_head_height`: head height above the shoulder line, in body scales (low = slumped / leaning down). |
+| **Activity** | Mean keypoint movement between consecutive processed frames of the same seat, in body scales (fidgeting / moving); restarts after the seat was empty. On a still image, detector jitter alone gave ~0.02–0.12, so the 0.3 default sits above that noise floor. |
+
+```powershell
+.\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --seats runs/seats.json --view back
+.\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --seats-csv lesson.class.seats.csv `
+    --behaviour-csv lesson.class.behaviour.csv --names runs/names.csv
+```
+
+The report adds participation %, facing front %, facing laptop %, standing %, turned % and mean activity to
+the per-student table, and writes `lesson.class.behaviour.png` (class participation % per window, mean activity
+on a second axis with the `--max-activity` threshold drawn). `--debug-video` (own recordings only) shows `F`
+(front) / `L` (laptop) / `S` (standing) / `T` (turned) next to each label.
+
+**Limits:** all thresholds are untuned defaults until checked on the self-test. Students sit facing each other
+across the tables, so **talking to the person opposite cannot be reliably told apart from looking at one's own
+laptop screen** in profile; with a laptop detected both count as `laptop`. The laptop must be **detected near
+the student**, or looking at it counts as `other`. **Head down without a device counts as not participating**,
+so writing on paper is a known limitation.
 
 ## Seating experiment (MBTI)
 
@@ -203,7 +240,8 @@ of yourself first. Do it alone, in the empty classroom:
    Until the C220 arrives, a phone recording at 1x from the same spot works too. Use at least 1080p so the
    front rows still have enough pixels.
    **Quick back-view check (5 min):** sit in a middle seat and a front seat; in each, spend ~10 s each on:
-   looking at the board/teacher, looking at the laptop, head down, using the phone. Note the order, then run
+   looking at the board/teacher, looking at the laptop, head down, using the phone, **standing up, turning
+   around** toward the back, and **sitting still vs fidgeting** (for the activity threshold). Note the order, then run
    `.\.venv\Scripts\python -m attention.sideview.demo <video>` to see the keypoints.
 2. Sit at a seat, and run one session per seat (2–3 seats: near, middle, far/back):
 
@@ -238,8 +276,12 @@ of yourself first. Do it alone, in the empty classroom:
 - `attention/report.py`: matplotlib report
 - `attention/sideview/`: YOLO11 pose keypoints + desk objects (`detect.py`), head features that work in
   profile (`features.py`), per-seat calibrated classifier (`classify.py`), visual check (`demo.py`)
-- `attention/classlevel/label.py`: calibration-free per-person label (`ClassThresholds`, `label_person`)
-- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares, CSV read/write
+- `attention/classlevel/label.py`: calibration-free per-person label (`ClassThresholds`, `label_person`),
+  front or back camera view
+- `attention/classlevel/behaviour.py`: per-person behaviour flags (standing, turned around, head
+  height), facing target (front / laptop / other) and activity from keypoints
+- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares (class, per seat, per-seat
+  behaviour), CSV read/write
 - `attention/classlevel/run.py`: class-level runner (video file, webcam or `rtsp://` stream)
 - `attention/classlevel/report.py`: class-level plot with lesson events; per-student heatmap and table
 - `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
@@ -251,8 +293,9 @@ of yourself first. Do it alone, in the empty classroom:
 
 1. **Stage 1** (done): one person, webcam, head pose + eyes, scripted self-test.
 2. **Stage 2** (current): class-level atmosphere AND per-student attention (by seat, consenting students
-   only) with 1 camera (Tapo C220 on the back cabinet; back-view label mode next): calibration-free labels from body keypoints,
-   per-window shares, per-seat heatmap, lesson-event report.
+   only) with 1 camera (Tapo C220 on the back cabinet, `--view back`): calibration-free labels from body keypoints,
+   per-window shares, per-seat heatmap, per-seat participation (low movement + facing laptop or
+   front), standing, turned around, posture, activity, lesson-event report.
 3. **Stage 3**: tune the class-level thresholds on self-recorded sessions from the back-cabinet view
    (sit in near/far seats, follow a known schedule), and evaluate on public datasets (SCB-Dataset).
 4. **Stage 4**: classroom trial (after teacher/school approval and student consent, with opt-out).

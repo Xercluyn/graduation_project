@@ -13,6 +13,18 @@ writes a second figure `<out>.seats.png` (heatmap: seat x time, colour = attenti
 frames the seat was occupied, grey = absent) and prints a per-student table. `attentive` counts
 UNKNOWN (e.g. looking at own laptop) in the denominator; `attentive_of_judged` excludes it
 (attentive / (attentive + head_down + distracted)).
+
+Behaviour / participation per seat (from `run --seats`):
+
+    python -m attention.classlevel.report runs/lesson.class.csv \\
+        --seats-csv runs/lesson.class.seats.csv --behaviour-csv runs/lesson.class.behaviour.csv
+
+adds participation %, facing front %, facing laptop %, standing %, turned-around % and mean
+activity to the per-student table, and writes `<out>.behaviour.png` (class participation % per
+window, mean activity on a second axis with the `--max-activity` threshold drawn).
+
+Participation = low movement (activity <= max_activity) AND head facing either the own laptop or
+the front/teacher, as a share of the frames where both could be judged.
 """
 
 from __future__ import annotations
@@ -30,7 +42,10 @@ import numpy as np  # noqa: E402
 
 from ..classifier import State  # noqa: E402
 from ..report import COLORS  # noqa: E402
-from .aggregate import LABELS, SeatWindowRow, WindowRow, read_csv, read_seat_csv  # noqa: E402
+from .aggregate import (  # noqa: E402
+    LABELS, BehaviourWindowRow, SeatWindowRow, WindowRow, read_behaviour_csv, read_csv,
+    read_seat_csv,
+)
 from .seats import load_names  # noqa: E402
 
 
@@ -109,6 +124,91 @@ def seat_summary(rows: list[SeatWindowRow]) -> dict[str, dict[str, float]]:
     return out
 
 
+def behaviour_summary(rows: list[BehaviourWindowRow]) -> dict[str, dict[str, float]]:
+    """Per seat: participation weighted by judged frames, facing / standing / turned shares and
+    activity weighted by present frames (NaN where never measured). Seats keep first-seen order."""
+    acc: dict[str, dict[str, float]] = {}
+    for r in rows:
+        a = acc.setdefault(r.seat, {k: 0.0 for k in (
+            "present", "part_sum", "judged", "front", "laptop", "standing", "turned",
+            "act_sum", "act_w")})
+        a["present"] += r.present
+        if r.participation is not None and r.judged:
+            a["part_sum"] += r.participation * r.judged
+            a["judged"] += r.judged
+        a["front"] += r.facing_front_share * r.present
+        a["laptop"] += r.facing_laptop_share * r.present
+        a["standing"] += r.standing_share * r.present
+        a["turned"] += r.turned_share * r.present
+        if r.activity is not None and r.present:
+            a["act_sum"] += r.activity * r.present
+            a["act_w"] += r.present
+    nan = float("nan")
+    out = {}
+    for seat, a in acc.items():
+        n = a["present"]
+        out[seat] = {
+            "participation": a["part_sum"] / a["judged"] if a["judged"] else nan,
+            "facing_front": a["front"] / n if n else nan,
+            "facing_laptop": a["laptop"] / n if n else nan,
+            "standing": a["standing"] / n if n else nan,
+            "turned": a["turned"] / n if n else nan,
+            "activity": a["act_sum"] / a["act_w"] if a["act_w"] else nan,
+        }
+    return out
+
+
+def class_behaviour(rows: list[BehaviourWindowRow]) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Per window (sorted by start): window starts, class participation in % (mean over seats
+    weighted by judged frames; NaN if none judged), present-weighted mean activity (NaN if none),
+    and the window width."""
+    starts = sorted({r.start for r in rows})
+    col = {t: i for i, t in enumerate(starts)}
+    part_sum, part_w = np.zeros(len(starts)), np.zeros(len(starts))
+    act_sum, act_w = np.zeros(len(starts)), np.zeros(len(starts))
+    for r in rows:
+        i = col[r.start]
+        if r.participation is not None and r.judged:
+            part_sum[i] += r.participation * r.judged
+            part_w[i] += r.judged
+        if r.activity is not None and r.present:
+            act_sum[i] += r.activity * r.present
+            act_w[i] += r.present
+    with np.errstate(invalid="ignore", divide="ignore"):
+        participation = np.where(part_w > 0, 100 * part_sum / np.where(part_w > 0, part_w, 1), np.nan)
+        activity = np.where(act_w > 0, act_sum / np.where(act_w > 0, act_w, 1), np.nan)
+    width = max((r.end - r.start for r in rows), default=1.0)
+    return np.array(starts), participation, activity, width
+
+
+def plot_behaviour(rows: list[BehaviourWindowRow], out: Path, title: str,
+                   events: list[tuple[float, str]] = (), max_activity: float | None = None) -> None:
+    starts, participation, activity, width = class_behaviour(rows)
+    mid = starts + width / 2
+    fig, ax = plt.subplots(figsize=(12, 4))
+    ax.plot(mid, participation, color="#2e7d32", linewidth=2.5, marker="o", markersize=3,
+            label="participation %")
+    ax.set_ylim(0, 105)
+    ax.set_ylabel("participation % (still + facing laptop/front)")
+    ax.set_xlabel("Time (s)")
+    ax2 = ax.twinx()
+    ax2.plot(mid, activity, color="#e65100", linewidth=1.5, alpha=0.8, label="mean activity")
+    if max_activity is not None:
+        ax2.axhline(max_activity, color="#e65100", linestyle=":", linewidth=1,
+                    label=f"max activity ({max_activity:g})")
+    ax2.set_ylabel("mean activity (movement / shoulder width)")
+    for t, label in events:
+        ax.axvline(t, color="#333333", linestyle="--", linewidth=1)
+        ax.text(t, ax.get_ylim()[1], label, rotation=90, va="bottom", ha="right", fontsize=8)
+    ax.set_title(title, pad=40 if events else 6)
+    ax.grid(alpha=0.3)
+    handles = ax.get_legend_handles_labels()[0] + ax2.get_legend_handles_labels()[0]
+    ax.legend(handles, [h.get_label() for h in handles], loc="upper left", frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 def seat_label(seat: str, names: dict[str, str]) -> str:
     return f"{names[seat]} ({seat})" if seat in names else seat
 
@@ -141,11 +241,27 @@ def plot_seats(rows: list[SeatWindowRow], out: Path, title: str, names: dict[str
     plt.close(fig)
 
 
-def print_seat_table(summary: dict[str, dict[str, float]], names: dict[str, str]) -> None:
+def print_seat_table(summary: dict[str, dict[str, float]], names: dict[str, str],
+                     behaviour: dict[str, dict[str, float]] | None = None) -> None:
     cols = ("attentive", "attentive_of_judged", "head_down", "distracted", "unknown", "present")
-    print(f"  {'student':<28}" + "".join(f"{c:>21}" for c in cols))
+    bcols = (("participation", "facing_front", "facing_laptop", "standing", "turned", "activity")
+             if behaviour else ())
+    print(f"  {'student':<28}" + "".join(f"{c:>21}" for c in cols)
+          + "".join(f"{c:>15}" for c in bcols))
     for seat, v in summary.items():
         cells = "".join(f"{'n/a':>21}" if v[c] != v[c] else f"{v[c]:>21.0%}" for c in cols)
+        b = (behaviour or {}).get(seat)
+        if bcols:
+            if b is None:
+                cells += "".join(f"{'n/a':>15}" for _ in bcols)
+            else:
+                for c in bcols:
+                    if b[c] != b[c]:
+                        cells += f"{'n/a':>15}"
+                    elif c == "activity":
+                        cells += f"{b[c]:>15.3f}"
+                    else:
+                        cells += f"{b[c]:>15.0%}"
         print(f"  {seat_label(seat, names):<28}{cells}")
 
 
@@ -156,6 +272,9 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, help="output PNG (default: next to the CSV)")
     p.add_argument("--seats-csv", type=Path, help="per-seat CSV from run --seats (consent required)")
     p.add_argument("--names", type=Path, help="seat_id,name CSV of consenting students")
+    p.add_argument("--behaviour-csv", type=Path, help="per-seat behaviour CSV from run --seats")
+    p.add_argument("--max-activity", type=float, default=None,
+                   help="activity threshold drawn on the behaviour plot (default: BehaviourThresholds)")
     args = p.parse_args(argv)
 
     rows = read_csv(args.csv)
@@ -170,6 +289,21 @@ def main(argv=None) -> int:
         print(f"  {s.value:<12} {overall_share(rows, s):6.1%}")
     print(f"Saved plot to {out}")
 
+    behaviour_rows = read_behaviour_csv(args.behaviour_csv) if args.behaviour_csv else []
+    if args.behaviour_csv:
+        if behaviour_rows:
+            behaviour_png = out.with_suffix(".behaviour.png")
+            if args.max_activity is None:
+                from .behaviour import BehaviourThresholds
+
+                args.max_activity = BehaviourThresholds().max_activity
+            plot_behaviour(behaviour_rows, behaviour_png,
+                           f"{args.behaviour_csv.name} - class participation", events,
+                           args.max_activity)
+            print(f"Saved behaviour plot to {behaviour_png}")
+        else:
+            print("Behaviour CSV has no rows.")
+
     if args.seats_csv:
         seat_rows = read_seat_csv(args.seats_csv)
         if not seat_rows:
@@ -180,7 +314,8 @@ def main(argv=None) -> int:
         plot_seats(seat_rows, seats_png, f"{args.seats_csv.name} - attentive share per student",
                    names, events)
         print("Per student (attentive_of_judged excludes UNKNOWN from the denominator):")
-        print_seat_table(seat_summary(seat_rows), names)
+        print_seat_table(seat_summary(seat_rows), names,
+                         behaviour_summary(behaviour_rows) if behaviour_rows else None)
         print(f"Saved per-student plot to {seats_png}")
     return 0
 
