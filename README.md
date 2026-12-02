@@ -1,8 +1,9 @@
 # Classroom Attention & Atmosphere Analysis
 
 Graduation project: estimate student attention from cameras and summarize the class atmosphere,
-then use it to improve teaching. **Stage 1** (this code) works with one person and a laptop
-webcam (or a recorded video), on CPU only, so it can be tested without the class.
+then use it to improve teaching. The main path is **class-level** (one camera, aggregates only, see below).
+The **Stage 1** single-person webcam tool works with one person and a laptop webcam (or a recorded video),
+on CPU only, so it can be tested without the class.
 
 "Attentive" means looking at the **screen or the teacher** (a calibrated front-of-room zone).
 Other states: `distracted`, `head_down` (writing or sleeping, separated in Stage 2),
@@ -17,7 +18,79 @@ mkdir models
 curl.exe -L -o models/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 ```
 
-## Usage
+## Class-level atmosphere (main path)
+
+The main output is **class-level**: per time window, the share of detected students who are facing the
+front (`attentive`), have their head down (`head_down`), have a phone (`distracted`), or can't be judged
+(`unknown`, e.g. looking at their own laptop in profile). No identities and no per-student calibration.
+
+**Camera:** one TP-Link Tapo C210 (3MP, pan/tilt) placed openly among the equipment on the teacher's table,
+aimed down the room. Students sit sideways along long tables, so turning toward the teacher means turning
+their face toward this camera.
+
+1. Turn on your phone hotspot in **2.4 GHz** mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz)
+   and set the camera up on it with the Tapo app. Keep the hotspot name/password fixed.
+2. In the Tapo app: Camera settings → Advanced → **Camera Account**, set a username and password (for RTSP).
+3. Connect the laptop to the same hotspot, find the camera IP in the app (Device info), and check the stream
+   in VLC: `rtsp://user:pass@<camera-ip>:554/stream1` (full resolution; `stream2` is low resolution).
+
+```powershell
+# live from the camera (stops after 90 min or Ctrl+C; results are still written)
+.\.venv\Scripts\python -m attention.classlevel.run --source rtsp://user:pass@192.168.x.x:554/stream1 --max-seconds 5400
+# a recorded video, 30 s windows, with lesson markers
+.\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --window 30 --events events.csv
+# plot: stacked shares over time + facing-front line + event markers
+.\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --events lesson.class.events.csv
+```
+
+Options: `--fps 2` (frames analysed per second, CPU-only), `--window 10` (seconds per row),
+`--thresholds file.json` (tuned `ClassThresholds`), `--imgsz 1280`. The output CSV has one row per window:
+`start,end,frames,mean_persons` and the four shares. The events file is plain `t_seconds,label` lines that you
+type yourself, e.g. `600,exercise start`.
+
+**Privacy rules**
+
+- Only per-window aggregates are stored: no frames, keypoints, identities or track ids. Raw video is not
+  recorded by this tool. `--debug-video` writes an annotated video and is only for tuning on your **own**
+  recordings, never class footage.
+- Per-student results (below) cover only students who consented; everyone else stays an anonymous seat
+  id and is only part of the class-level numbers.
+- Students are informed beforehand (the camera is visible, not hidden) and can opt out; the camera is not
+  used without the teacher's and school's approval.
+
+## Per-student attention (by seat)
+
+Alongside the class atmosphere, attention is tracked **per seat**: seats on the long tables are fixed, so each
+detected head is matched to the nearest seat (no face recognition). The teacher gets a per-student heatmap and
+table, but **only for students who consented**: names come from a separate CSV and are joined at report time;
+the per-seat results CSV holds anonymous seat ids only.
+
+1. **Seat map (once per camera position):** grab a frame from the fixed camera (ideally with students seated,
+   or the empty room) and click where each seated head appears. `--auto` pre-fills from detected heads.
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.classlevel.seatmap runs/reference.jpg --out runs/seats.json --auto
+   ```
+
+   Left click adds a seat (A1, A2, ...; `n` starts the next table B1, ...), right click removes the nearest,
+   `+`/`-` change the match radius, `s` saves, `q` quits. Move the camera = redo the seat map.
+2. **Names (consenting students only):** `runs/names.csv` with lines `seat_id,name`, e.g. `A3,Taro Yamada`.
+   Seats not listed stay anonymous. Students change seats? Edit this file per lesson.
+3. **Run and report:**
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --seats runs/seats.json
+   .\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --seats-csv lesson.class.seats.csv --names runs/names.csv
+   ```
+
+   The report adds `lesson.class.seats.png` (seat × time heatmap of attentive share, grey = absent) and prints
+   per student: attentive %, `attentive_of_judged` (UNKNOWN, e.g. own laptop, excluded from the denominator),
+   head down %, distracted %, unknown %, present %.
+
+Per-student results describe behaviour seen by one camera with simple rules; they are a conversation starter
+for the teacher, not a grade.
+
+## Usage (Stage 1: single-person webcam self-test)
 
 **Calibrate and track live** (webcam 0):
 
@@ -96,12 +169,24 @@ in the empty classroom:
 - `attention/live.py`: webcam/video runner with overlay, CSV logging, recording and replay
 - `attention/recording.py`: recording metadata (frame times, calibration windows, protocol timing)
 - `attention/report.py`: matplotlib report
+- `attention/sideview/`: YOLO11 pose keypoints + desk objects (`detect.py`), head features that work in
+  profile (`features.py`), per-seat calibrated classifier (`classify.py`), visual check (`demo.py`)
+- `attention/classlevel/label.py`: calibration-free per-person label (`ClassThresholds`, `label_person`)
+- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares, CSV read/write
+- `attention/classlevel/run.py`: class-level runner (video file, webcam or `rtsp://` stream)
+- `attention/classlevel/report.py`: class-level plot with lesson events; per-student heatmap and table
+- `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
+- `attention/classlevel/seatmap.py`: click tool to make the seat map (`--auto` pre-fill)
 
 ## Roadmap
 
 1. **Stage 1** (done): one person, webcam, head pose + eyes, scripted self-test.
-2. **Stage 2**: add body pose (MediaPipe Pose) to separate writing from sleeping, plus a labeling tool.
-3. **Stage 3**: multiple people (YOLO + ByteTrack) evaluated on public datasets (DAiSEE, SCB-Dataset).
-4. **Stage 4**: pilot with 2–4 volunteers, seat map + face-recognition identity, per-seat calibration.
-5. **Stage 5**: full class with 3 cameras (after ethics approval and consent). Lesson-event alignment,
-   teacher report, and validation against quizzes.
+2. **Stage 2** (current): class-level atmosphere AND per-student attention (by seat, consenting students
+   only) with 1 camera (Tapo C210 on the teacher's table): calibration-free labels from body keypoints,
+   per-window shares, per-seat heatmap, lesson-event report.
+3. **Stage 3**: tune the class-level thresholds on self-recorded sessions from the teacher's-table view
+   (sit in near/far seats, follow a known schedule), and evaluate on public datasets (SCB-Dataset).
+4. **Stage 4**: classroom trial (after teacher/school approval and student consent, with opt-out).
+   Align with lesson events, post-lesson report, validate against quizzes or self-reports.
+5. **Stage 5**: improve per-student accuracy for volunteers (per-seat calibration from
+   `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.

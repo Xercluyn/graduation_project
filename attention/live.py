@@ -110,16 +110,25 @@ class Recorder:
         self.writer.release()
 
 
+STREAM_SCHEMES = ("rtsp://", "rtsps://", "http://", "https://")
+
+
+def is_stream_url(source: str) -> bool:
+    """True for network camera URLs (e.g. a Tapo C210's rtsp://user:pass@ip:554/stream1)."""
+    return source.strip().lower().startswith(STREAM_SCHEMES)
+
+
 class FrameSource:
     """Wraps cv2.VideoCapture and yields (frame, t_seconds, timestamp_ms)."""
 
     def __init__(self, source: str, resolution: tuple[int, int] | None = None,
                  record: SessionRecord | None = None):
-        self.is_file = not source.isdigit()
-        self.cap = cv2.VideoCapture(source if self.is_file else int(source))
+        self.is_stream = is_stream_url(source)  # network camera: live, wall-clock time
+        self.is_file = not source.isdigit() and not self.is_stream
+        self.cap = cv2.VideoCapture(int(source) if source.isdigit() else source)
         if not self.cap.isOpened():
             raise SystemExit(f"Could not open video source: {source}")
-        if resolution and not self.is_file:
+        if resolution and not self.is_file and not self.is_stream:
             w, h = resolution
             self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))  # needed for HD fps
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
@@ -496,7 +505,7 @@ def main(argv=None) -> int:
         resolution = parse_resolution(args.resolution) if args.resolution else None
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    is_file = not args.source.isdigit()
+    is_file = not args.source.isdigit() and not is_stream_url(args.source)
 
     record = None
     if is_file:
