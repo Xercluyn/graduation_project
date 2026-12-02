@@ -304,3 +304,5 @@ of yourself first. Do it alone, in the empty classroom:
    `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.
 6. **Seating experiment**: MBTI-based (self-reported) seat change in treatment tables vs random in control
    tables, measured before/after with `attention.classlevel.compare` (needs the teacher's OK).
+7. **Later phase - AI daily summary** (design only): a trustworthy Japanese summary of each lesson from the
+   computed numbers (never the video), checked automatically. See `docs/ai-daily-summary.md`.
