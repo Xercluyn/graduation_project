@@ -25,9 +25,28 @@ front (`attentive`), have their head down (`head_down`), or can't be judged (`un
 phone; phones are not counted as distraction because students also use them for learning). The
 `distracted` column is kept in the CSVs but is always 0 for now. No identities and no per-student calibration.
 
-**Camera:** one TP-Link Tapo C210 (3MP, pan/tilt) placed openly among the equipment on the teacher's table,
-aimed down the room. Students sit sideways along long tables, so turning toward the teacher means turning
-their face toward this camera.
+**Camera:** one TP-Link **Tapo C220** (2560×1440, ~75° horizontal view, pan/tilt, RTSP) at the **back of the
+room**, standing on its own base on top of the back cabinet (~1.8 m), aimed at the front. The teacher's
+table was too busy. It is in plain view, and students are informed. The Tapo C210 (3MP, wider view) works
+the same way as a fallback.
+
+- **Mounting:** no tripod or magnet needed. Put a non-slip pad (滑り止めシート) or removable double-sided tape
+  under the base, place it near the front edge of the cabinet top so the cabinet doesn't block the view,
+  and optionally raise it on a small solid block. Aim it with pan/tilt in the Tapo app.
+- **Power:** the camera has no battery. It needs its **9 V / 0.6 A DC adapter** (5.5×2.1 mm plug, 3 m
+  cable) to a wall socket or extension cord, or a USB-PD power bank with a **PD → 9 V DC trigger cable**
+  (a normal 5 V USB power bank does not work). It uses about 1.8 W, so a 10,000 mAh bank lasts a school day.
+- **View from the back:** students sit sideways along long tables running front to back, so they are seen in
+  profile. Looking at the front turns the **back of the head** toward the camera, and looking at a laptop
+  stays in profile with the head tilted down. Near rows are close and partly outside the narrow view at the
+  edges; front rows are ~10 m away (~33 px per head at 2560 px wide).
+- **Privacy:** laptop screens are visible from behind. Only keypoints and window shares are stored, never
+  frames (unless `--debug-video` is used on your own test recordings).
+
+> **Status:** the labels in `attention/classlevel/label.py` currently assume a **front** camera ("face
+> toward the camera" = attentive). A **back-view mode** ("back of the head toward the camera" = attentive)
+> is next, built and tuned from a self-test recorded on the back cabinet (see "Recording side-view samples"
+> below). Until then, results from a back camera will mostly be `unknown`.
 
 1. Turn on your phone hotspot in **2.4 GHz** mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz)
    and set the camera up on it with the Tapo app. Keep the hotspot name/password fixed.
@@ -176,12 +195,16 @@ recorded screen/desk poses. The output is `<video>.replay.csv`.
 
 ## Recording side-view samples in the classroom
 
-The classroom cameras sit at the **front** of the room, so students are seen from the side. The close-up
-webcam results do not transfer to that view, so record realistic footage of yourself first. Do it alone,
-in the empty classroom:
+The classroom camera sits at the **back** of the room on the back cabinet, so students are seen from the
+side and from behind. The close-up webcam results do not transfer to that view, so record realistic footage
+of yourself first. Do it alone, in the empty classroom:
 
-1. Mount the USB camera where a real camera will go: a front corner, about 2 m high, angled down at the
-   desks. Use 1080p so the back rows still have enough pixels.
+1. Put the camera where the real one will go: on top of the back cabinet (~1.8 m), aimed at the front.
+   Until the C220 arrives, a phone recording at 1x from the same spot works too. Use at least 1080p so the
+   front rows still have enough pixels.
+   **Quick back-view check (5 min):** sit in a middle seat and a front seat; in each, spend ~10 s each on:
+   looking at the board/teacher, looking at the laptop, head down, using the phone. Note the order, then run
+   `.\.venv\Scripts\python -m attention.sideview.demo <video>` to see the keypoints.
 2. Sit at a seat, and run one session per seat (2–3 seats: near, middle, far/back):
 
    ```powershell
@@ -228,9 +251,9 @@ in the empty classroom:
 
 1. **Stage 1** (done): one person, webcam, head pose + eyes, scripted self-test.
 2. **Stage 2** (current): class-level atmosphere AND per-student attention (by seat, consenting students
-   only) with 1 camera (Tapo C210 on the teacher's table): calibration-free labels from body keypoints,
+   only) with 1 camera (Tapo C220 on the back cabinet; back-view label mode next): calibration-free labels from body keypoints,
    per-window shares, per-seat heatmap, lesson-event report.
-3. **Stage 3**: tune the class-level thresholds on self-recorded sessions from the teacher's-table view
+3. **Stage 3**: tune the class-level thresholds on self-recorded sessions from the back-cabinet view
    (sit in near/far seats, follow a known schedule), and evaluate on public datasets (SCB-Dataset).
 4. **Stage 4**: classroom trial (after teacher/school approval and student consent, with opt-out).
    Align with lesson events, post-lesson report, validate against quizzes or self-reports.
