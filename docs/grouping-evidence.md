@@ -17,10 +17,14 @@ existing before/after comparison instead of assuming them.
 ## Questionnaire: TIPI-J
 
 TIPI-J is the Japanese version of the Ten Item Personality Inventory (Gosling, Rentfrow & Swann, 2003),
-developed and validated by 小塩・阿部・カトローニ (2012). It has **10 items**, two per trait (one positively
-and one negatively keyed), each answered on a **1–7** scale.
+developed and validated by 小塩・阿部・カトローニ (2012; translated with the original author's permission and
+back-translated). It has **10 items**, two per trait (one positively and one negatively keyed). Students answer
+"私は自分自身のことを……" for each item on a **1–7** scale: 1 全く違うと思う, 2 おおよそ違うと思う,
+3 少し違うと思う, 4 どちらでもない, 5 少しそう思う, 6 まあまあそう思う, 7 強くそう思う (paper, Appendix).
 
-Scoring (each trait = positive item + (8 − reversed item), range 2–14; the paper uses the sum of the two items):
+Scoring follows the paper: "逆転項目の処理をした後で，対応する下位尺度の得点を合計し，各下位尺度得点を算出した"
+(p. 44–45). The reversed item is 8 − answer, and each trait is the **sum** of its two items, range 2–14. (The
+English TIPI averages the two items, range 1–7; with TIPI-J use the sum so the Japanese norms below apply.)
 
 | Trait | Formula |
 |---|---|
@@ -29,6 +33,20 @@ Scoring (each trait = positive item + (8 − reversed item), range 2–14; the p
 | Conscientiousness (C, 勤勉性) | item 3 + (8 − item 8) |
 | Neuroticism (N, 神経症傾向) | item 4 + (8 − item 9) |
 | Openness (O, 開放性) | item 5 + (8 − item 10) |
+
+Official statistics from the paper (Japanese university students, mean age 19.2), used by the code
+(`NORMS` and `SEM` in `roster.py`):
+
+| Trait | Mean (n = 902) | SD | Two-week test-retest r (n = 149) | SEM = SD × √(1 − r) |
+|---|---|---|---|---|
+| Extraversion | 7.83 | 2.97 | .86 | 1.11 |
+| Agreeableness | 9.48 | 2.16 | .79 | 0.99 |
+| Conscientiousness | 6.14 | 2.41 | .64 | 1.45 |
+| Neuroticism | 9.21 | 2.48 | .73 | 1.29 |
+| Openness | 8.03 | 2.48 | .84 | 0.99 |
+
+The paper also reports a small sex difference on two traits (extraversion: women 8.07, men 7.49; openness:
+women 7.79, men 8.36). The code does not use sex.
 
 Use the **official Japanese item wording and answer labels verbatim** from the TIPI-J form published by 小塩研究室
 (https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf). Do not retranslate the English TIPI: a new
@@ -76,7 +94,7 @@ article. Check them against the original before quoting them in the thesis.
 | F7 | Cognitive-style composition does not change team performance | C | Homogeneous, semi-homogeneous and heterogeneous teams showed no significant difference (CoSI) | Different instrument | [ResearchGate](https://www.researchgate.net/publication/46469877) |
 | F8 | **Cooperative goal structures** improve achievement and peer relationships | **A** | 148 studies, >17,000 students aged 12–15, 11 countries. Achievement ES≈.46 vs competitive, .55 vs individualistic; peer relations ES≈.48 / .42 *(via secondary source)* | Early adolescents | [Roseth et al. 2008 summary](https://sciencedaily.com/releases/2008/03/080327172216.htm) |
 | F9 | Rows reduce off-task behaviour in individual work; groups or clusters support discussion | B (review) | Review of seating studies | Mostly younger pupils | [Wannarka & Ruhl 2008 via REL](https://ies.ed.gov/ncee/edLabs/regions/central/askarel/responses/literacy-0216.asp) |
-| F10 | TIPI-J is a usable short Big Five measure in Japanese | B | Validated against longer Big Five scales; test-retest roughly .6–.8 per trait *(check against the paper)* | Two items per trait: low internal consistency by design | [小塩ほか 2012](https://doi.org/10.2132/personality.21.40) |
+| F10 | TIPI-J is a usable short Big Five measure in Japanese | B | 902 university students; correlations with five longer Big Five scales (e.g. extraversion r=.67–.85); two-week test-retest r=.64–.86 | Two items per trait: low internal consistency by design; the authors note weaker validity for agreeableness and neuroticism items | [小塩ほか 2012](https://doi.org/10.2132/personality.21.40) |
 
 ## The standard (per group)
 
@@ -167,12 +185,13 @@ class. Three additions address them.
 **1. Measurement uncertainty instead of hard cut-offs.** Each student gets a probability of being "high" on
 each trait:
 
-P(high) = Φ((score − class median) / SEM), with SEM = 1.5 points
+P(high) = Φ((score − class median) / SEM_trait)
 
-where Φ is the standard normal distribution function. A student exactly at the median gets 0.5; a student
-3 points above it gets about 0.98. SEM = 1.5 is a **stated assumption** (constant `SEM` in `roster.py`),
-roughly the measurement error implied by test-retest reliability of about 0.6–0.8 and an SD of about
-2.5 per trait (SEM = SD × √(1 − r) ≈ 1.1–1.6). The tool then reports, per group:
+where Φ is the standard normal distribution function and SEM_trait is the standard error of measurement
+computed from the paper's own SD and test-retest r (table above; 0.99–1.45 points). A student exactly at the
+median gets 0.5; a student 2 points above the median gets about 0.92 on conscientiousness (the least stable
+trait) and about 0.98 on openness. The SEM formula is standard classical test theory; using the paper's
+university-student sample for this class is the remaining assumption. The tool then reports, per group:
 - `expected~` the **expected** standard score over the possible true high/not-high patterns, and
 - `risk(tier3)` the **probability that the group actually fails** rule 1, 2 or 3.
 
@@ -231,8 +250,9 @@ show: personal growth or how students feel about their group; attention is only 
 > improve group outcomes; no such peer-reviewed evidence was found. Grouping rules were taken from
 > team-composition research on the Big Five traits (Bell, 2007; Barry & Stewart, 1997), and students' traits
 > were measured with the Japanese Ten Item Personality Inventory (TIPI-J; 小塩ほか, 2012). TIPI-J uses only two
-> items per trait, so its reliability is low compared with full-length inventories; the measurement-error
-> model (SEM = 1.5 points) is an assumption, and the probabilities treat students and traits as independent.
+> items per trait, so its reliability is low compared with full-length inventories; measurement error was
+> modelled with SEMs derived from the published SDs and two-week test-retest correlations (0.99–1.45 points),
+> which come from a university-student sample, and the probabilities treat students and traits as independent.
 > "High" is defined relative to the class median, so the same score can count as high in one class and not
 > in another, and rules 2 and 3 ("at least one member above the median") are a practical simplification of
 > Bell's team minimum agreeableness and mean conscientiousness. Personality composition effects on team

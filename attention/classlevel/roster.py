@@ -4,12 +4,13 @@
 short form TIPI-J (Japanese Ten Item Personality Inventory, Oshio, Abe & Cutrone 2012): 10 answers on a 1-7
 scale, two per trait. The CSV has `student_id,consent` plus EITHER the five trait scores
 `extraversion,agreeableness,conscientiousness,neuroticism,openness` (2-14 each) OR the raw answers
-`tipi1..tipi10` (1-7 each), which are scored here (see `tipi_scores`).
+`tipi1..tipi10` (1-7 each), which are scored here (see `tipi_scores`) exactly as in the official paper:
+reverse the negatively keyed item (8 - answer), then sum the two items of each trait (range 2-14).
 
 The grouping rules need "high" / "low" per trait. High = above the median of the consenting students in the
 roster. Two items per trait are noisy, so a student near the median is uncertain: P(high) =
-Phi((score - median) / SEM), with SEM an assumed measurement error (docs/grouping-evidence.md). These
-probabilities feed seating.py in the slot order of `Probs`.
+Phi((score - median) / SEM_trait), with SEM_trait = SD * sqrt(1 - test-retest r) from the paper's own
+statistics (NORMS; docs/grouping-evidence.md). These probabilities feed seating.py in the slot order of `Probs`.
 
 Scores are always self-reported by the student -- never inferred from video.
 Only students with consent are kept, and ids are pseudonyms (no real names in analysis files).
@@ -36,7 +37,18 @@ TIPI_KEY = {
     "neuroticism": (4, 9),
     "openness": (5, 10),
 }
-SEM = 1.5  # assumed measurement error of one trait score (2..14 scale); see docs/grouping-evidence.md
+# Official TIPI-J statistics, 小塩・阿部・カトローニ (2012) パーソナリティ研究 21, 40-52:
+# mean and SD of the 2..14 trait score (Table 3, n = 902 Japanese university students) and the
+# two-week test-retest correlation (n = 149).
+NORMS = {  # trait: (mean, sd, test-retest r)
+    "extraversion": (7.83, 2.97, 0.86),
+    "agreeableness": (9.48, 2.16, 0.79),
+    "conscientiousness": (6.14, 2.41, 0.64),
+    "neuroticism": (9.21, 2.48, 0.73),
+    "openness": (8.03, 2.48, 0.84),
+}
+# Standard error of measurement per trait (classical test theory): SEM = SD * sqrt(1 - r_retest).
+SEM = {t: sd * math.sqrt(1 - r) for t, (_, sd, r) in NORMS.items()}
 CONSENT_YES = {"yes", "y", "true", "1"}
 
 Traits = tuple[float, float, float, float, float]  # in TRAITS order
@@ -68,15 +80,20 @@ def _phi(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
-def class_probs(traits: Sequence[Traits], sem: float = SEM) -> list[Probs]:
-    """Rule probabilities per student, relative to this group of students' medians."""
+def class_probs(traits: Sequence[Traits], sem: dict[str, float] | float | None = None) -> list[Probs]:
+    """Rule probabilities per student, relative to this group of students' medians.
+
+    sem: per-trait measurement error (default: SEM from the official TIPI-J statistics), or one number.
+    """
     if not traits:
         return []
+    sem = SEM if sem is None else sem
+    sems = [sem[t] if isinstance(sem, dict) else float(sem) for t in TRAITS]
     med = [statistics.median(t[k] for t in traits) for k in range(len(TRAITS))]
     ie, ia, ic, io = (TRAITS.index(n) for n in ("extraversion", "agreeableness", "conscientiousness", "openness"))
 
     def high(t: Traits, k: int) -> float:
-        return _phi((t[k] - med[k]) / sem)
+        return _phi((t[k] - med[k]) / sems[k])
 
     return [(high(t, ie), 1 - high(t, io), 1 - high(t, ia), high(t, ic)) for t in traits]
 
@@ -113,7 +130,7 @@ def _row_traits(row: dict[str, str], mode: str, where: str) -> Traits:
     return tipi_scores([_number(v, c, where, ITEM_RANGE) for c, v in zip(ITEM_COLUMNS, vals)])
 
 
-def load_roster(path: str | Path, sem: float = SEM) -> list[Student]:
+def load_roster(path: str | Path, sem: dict[str, float] | float | None = None) -> list[Student]:
     """Consenting students from `student_id,consent` + trait scores or tipi1..tipi10 (header required)."""
     rows: list[tuple[str, Traits]] = []
     seen: set[str] = set()

@@ -226,9 +226,9 @@ Protocol:
    Rotating small work groups (4–6) over lessons, if the teacher allows, gives far more data.
 
 **Measurement uncertainty:** a 2-item scale is noisy, so each student gets a probability of being high on
-each trait, P(high) = Φ((score − class median) / SEM) with SEM = 1.5 points (a stated assumption, constant
-`SEM` in `roster.py`, roughly what TIPI-J test-retest reliability ~0.6–0.8 and SD ~2.5 imply); a student
-exactly at the median gets 0.5. Each table also shows `expected~xx%` (expected standard score) and
+each trait, P(high) = Φ((score − class median) / SEM_trait), where SEM_trait = SD × √(1 − test-retest r)
+from the official TIPI-J paper (0.99–1.45 points; `NORMS` / `SEM` in `roster.py`); a student exactly at the
+median gets 0.5. Each table also shows `expected~xx%` (expected standard score) and
 `risk(tier3)=yy%` (chance the table really fails a main rule), computed with a Poisson-binomial model that
 assumes independence, and the seat search minimises that risk.
 

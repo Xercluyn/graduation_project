@@ -4,6 +4,7 @@ import random
 import pytest
 
 from attention.classlevel.roster import (
+    NORMS,
     SEM,
     Student,
     class_probs,
@@ -80,10 +81,23 @@ def test_class_probs_median_and_slots():
     # a: low E, high A, low C, high O -> P(high E)~0, P(low O)~0, P(low A)~0, P(high C)~0
     assert all(x < 1e-3 for x in a)
     assert all(x > 1 - 1e-3 for x in b)
-    # one SEM above the median -> Phi(1) ~ 0.841
-    (_, _, p) = class_probs([(8, 8, 8, 8, 8), (8, 8, 8, 8, 8), (8 + SEM, 8, 8, 8, 8)])
+    # one SEM above the median -> Phi(1) ~ 0.841 (per-trait SEM)
+    (_, _, p) = class_probs([(8, 8, 8, 8, 8), (8, 8, 8, 8, 8), (8 + SEM["extraversion"], 8, 8, 8, 8)])
+    assert p[0] == pytest.approx(0.8413, abs=1e-3)
+    (_, _, p) = class_probs([(8,) * 5, (8,) * 5, (9, 8, 8, 8, 8)], sem=1.0)  # single-number override
     assert p[0] == pytest.approx(0.8413, abs=1e-3)
     assert class_probs([]) == []
+
+
+def test_sem_from_official_tipi_j_statistics():
+    # 小塩ほか (2012): Table 3 SDs and two-week test-retest r; SEM = SD * sqrt(1 - r)
+    assert NORMS["extraversion"] == (7.83, 2.97, 0.86)
+    assert NORMS["conscientiousness"] == (6.14, 2.41, 0.64)
+    assert SEM["extraversion"] == pytest.approx(1.111, abs=1e-3)
+    assert SEM["agreeableness"] == pytest.approx(0.990, abs=1e-3)
+    assert SEM["conscientiousness"] == pytest.approx(1.446, abs=1e-3)
+    assert SEM["neuroticism"] == pytest.approx(1.289, abs=1e-3)
+    assert SEM["openness"] == pytest.approx(0.992, abs=1e-3)
 
 
 def test_flags_and_student_probs():
