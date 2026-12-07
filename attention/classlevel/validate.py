@@ -1,11 +1,11 @@
-"""Check the MBTI grouping standard against this class's own camera data.
+"""Check the Big Five grouping standard against this class's own camera data.
 
     python -m attention.classlevel.validate experiment.json --roster students.csv \
         [--out-dir DIR] [--perm 5000] [--seed 0] [--fit]
 
 Uses the same experiment.json as `compare.py` (paths relative to it). For every lesson x table it computes
-the table's expected standard score (from that lesson's seating CSV and the roster's MBTI strength scores;
-see seating.py and docs/mbti-grouping-evidence.md) and the table's `attentive_of_judged` from the per-seat
+the table's expected standard score (from that lesson's seating CSV and the roster's TIPI-J trait scores;
+see seating.py and docs/grouping-evidence.md) and the table's `attentive_of_judged` from the per-seat
 CSV, then asks: do tables that score higher on the standard actually show more attention?
 
   - Spearman rank correlation between score and attention over all table-lessons
@@ -34,27 +34,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from . import roster as roster_mod
-from .roster import Student, axes, load_roster
+from .roster import Probs, Student, load_roster, student_probs
 from .seating import MIN_RULE_SIZE, RUBRIC_WEIGHTS, table_of
 from .seats import load_names
 
 MIN_ROWS_WARN = 15
 MIN_ROWS_FIT = 30
-RULE_KEYS = ("extraversion_band", "needs_feeling", "needs_judging", "sn_balance")
+RULE_KEYS = ("extraversion_band", "needs_agreeable", "needs_conscientious", "openness_mix")
 WEIGHT_GRID = (0, 1, 2, 3)
-
-Probs = tuple[float, float, float, float]  # P(E), P(S), P(T), P(J)
-
-
-# ---------- student probabilities ----------
-
-def student_probs(s: Student) -> Probs:
-    """P(E), P(S), P(T), P(J). Uses roster.student_probs (strength scores) when available."""
-    fn = getattr(roster_mod, "student_probs", None)
-    if fn is not None:
-        return tuple(float(x) for x in fn(s))  # type: ignore[return-value]
-    return tuple(float(x) for x in axes(s.mbti))  # type: ignore[return-value]
 
 
 # ---------- expected rule credits (pure Python, exact) ----------
@@ -72,10 +59,11 @@ def _count_dist(ps: Sequence[float]) -> list[float]:
 
 
 def expected_credits(members: Sequence[Probs]) -> dict[str, float]:
-    """Expected credit (0..1) per rubric rule for one table, given each member's letter probabilities.
+    """Expected credit (0..1) per rubric rule for one table, given each member's
+    (P(high E), P(low O), P(low A), P(high C)).
 
-    Same rules as seating.table_score: E share in [n/3, 2n/3]; >=1 F and >=1 J for tables of
-    MIN_RULE_SIZE+; S/N credit 1 - |S - n/2| / (n/2). With 0/1 probabilities this equals the letter score.
+    Same rules as seating.table_score: high-E share in [n/3, 2n/3]; >=1 high A and >=1 high C for tables of
+    MIN_RULE_SIZE+; openness credit 1 - |lowO - n/2| / (n/2). With 0/1 probabilities this equals the flag score.
     """
     n = len(members)
     if n == 0:
@@ -95,9 +83,9 @@ def expected_credits(members: Sequence[Probs]) -> dict[str, float]:
         sn = sum(q * (1 - abs(k - n / 2) / (n / 2)) for k, q in enumerate(s_dist))
     return {
         "extraversion_band": band,
-        "needs_feeling": 1.0 if small else 1 - p_all_t,
-        "needs_judging": 1.0 if small else 1 - p_no_j,
-        "sn_balance": sn,
+        "needs_agreeable": 1.0 if small else 1 - p_all_t,
+        "needs_conscientious": 1.0 if small else 1 - p_no_j,
+        "openness_mix": sn,
     }
 
 

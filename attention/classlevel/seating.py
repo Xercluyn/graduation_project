@@ -1,17 +1,18 @@
-"""Seating layouts for the MBTI seating experiment.
+"""Seating layouts for the Big Five grouping experiment.
 
     python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json \
-        --section A,B --mode mbti --seed 0 --out runs/seating_next.csv
+        --section A,B --mode traits --seed 0 --out runs/seating_next.csv
 
-`mbti` mode applies an evidence-graded grouping rubric to each table (see docs/mbti-grouping-evidence.md):
-  1. E/I mix: extraverts make up 1/3..2/3 of the table (too many extraverts -> conflict, Barry & Stewart 1997)
-  2. at least one F per table (proxy for team minimum agreeableness, Bell 2007)
-  3. at least one J per table (proxy for team conscientiousness, Bell 2007)
-  4. S/N mixed (openness diversity; weak evidence, soft term only)
-Rules 2-3 apply to tables of 3 or more. When the roster has preference strengths (e_pct..j_pct), each
-letter is treated as a probability: the search minimises the expected cost, and the summary prints the
-expected score and the risk that a table really fails rule 1, 2 or 3 (borderline students may flip). There are no "compatible type pairs": no evidence supports them.
-`random` mode is the control condition. MBTI comes from the students' own questionnaire answers (roster.py), never from video.
+`traits` mode applies an evidence-graded grouping rubric to each group (see docs/grouping-evidence.md).
+"High" / "low" are relative to the class median of the TIPI-J trait scores (roster.py):
+  1. e_mix: high-extraversion members make up 1/3..2/3 of the group (Barry & Stewart 1997)
+  2. has_high_A: at least one high-agreeableness member (team minimum agreeableness, Bell 2007)
+  3. has_high_C: at least one high-conscientiousness member (team conscientiousness, Bell 2007)
+  4. o_mix: openness mixed (openness diversity; weak evidence, soft term only)
+Rules 2-3 apply to groups of 3 or more. Each student's "high" is a probability (scores near the median are
+uncertain): the search minimises the expected cost, and the summary prints the expected score and the risk
+that a group really fails rule 1, 2 or 3. There are no "compatible personality pairs": no evidence supports them.
+`random` mode is the control condition. Scores come from the students' own questionnaire answers, never from video.
 The output `seat_id,student_id` CSV is the per-lesson "names" file used by the report
 (`seats.load_names`), with pseudonymous ids instead of names.
 """
@@ -28,10 +29,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Sequence
 
-from .roster import Probs, Student, axes, load_roster, student_probs
+from .roster import Probs, Student, flags, load_roster, student_probs
 from .seats import SeatMap
 
-MODES = ("mbti", "random")
+MODES = ("traits", "random")
 
 
 def table_of(seat_id: str) -> str:
@@ -42,19 +43,22 @@ def table_of(seat_id: str) -> str:
     return m.group(0)
 
 
-# Rubric weights. Evidence and grades for each term: docs/mbti-grouping-evidence.md.
-# The hard-ish rules (F, J present) weigh more than the soft S/N balance term.
+# Rubric weights. Evidence and grades for each term: docs/grouping-evidence.md.
+# The hard-ish rules (high A / high C present) weigh more than the soft openness term.
 RUBRIC_WEIGHTS = {
-    "extraversion_band": 2.0,  # per person outside 1/3..2/3 extraverts
-    "needs_feeling": 3.0,      # table of >=3 with no F
-    "needs_judging": 3.0,      # table of >=3 with no J
-    "sn_balance": 1.0,         # |count_S - n/2|
+    "extraversion_band": 2.0,    # per person outside 1/3..2/3 high-extraversion members
+    "needs_agreeable": 3.0,      # group of >=3 with no high-agreeableness member
+    "needs_conscientious": 3.0,  # group of >=3 with no high-conscientiousness member
+    "openness_mix": 1.0,         # |count_lowO - n/2|
 }
-MIN_RULE_SIZE = 3  # F/J presence rules only make sense for tables of 3+
+MIN_RULE_SIZE = 3  # presence rules only make sense for groups of 3+
+
+# Members are 4-tuples in roster.Probs slot order: (high E, low O, low A, high C), as 0/1 flags
+# (roster.flags) or as probabilities.
 
 
 def _counts(members: Sequence[tuple[int, int, int, int]]) -> tuple[int, int, int, int, int]:
-    """(n, E, S, T, J) counts; axes are 1 for E, S, T, J."""
+    """(n, high E, low O, low A, high C) counts from 0/1 flags."""
     n = len(members)
     return (n, *(sum(m[a] for m in members) for a in range(4)))  # type: ignore[return-value]
 
@@ -65,32 +69,32 @@ def _e_excess(n: int, e: int) -> float:
 
 
 def table_rules(members: Sequence[tuple[int, int, int, int]]) -> dict[str, bool]:
-    """Pass/fail per rubric rule for one table (member axes from roster.axes)."""
+    """Pass/fail per rubric rule for one group (member flags from roster.flags)."""
     n, e, s, t, j = _counts(members)
     small = n < MIN_RULE_SIZE
     return {
-        "ei_mix": _e_excess(n, e) < 1e-9,
-        "has_F": small or t < n,
-        "has_J": small or j > 0,
-        "sn_mix": n < 2 or 0 < s < n,
+        "e_mix": _e_excess(n, e) < 1e-9,
+        "has_high_A": small or t < n,
+        "has_high_C": small or j > 0,
+        "o_mix": n < 2 or 0 < s < n,
     }
 
 
 def table_tier(members: Sequence[tuple[int, int, int, int]]) -> int:
-    """Standard v1.0 tier: 1 = all rules pass, 2 = rules 1-3 pass (S/N not mixed), 3 = rule 1, 2 or 3 fails."""
+    """Standard tier: 1 = all rules pass, 2 = rules 1-3 pass (openness not mixed), 3 = rule 1, 2 or 3 fails."""
     r = table_rules(members)
-    if not (r["ei_mix"] and r["has_F"] and r["has_J"]):
+    if not (r["e_mix"] and r["has_high_A"] and r["has_high_C"]):
         return 3
-    return 1 if r["sn_mix"] else 2
+    return 1 if r["o_mix"] else 2
 
 
 def table_score(members: Sequence[tuple[int, int, int, int]]) -> float:
-    """Standard v1.0 score in percent (0-100): how fully a table meets the rubric.
+    """Standard score in percent (0-100): how fully a group meets the rubric.
 
     Each rule is weighted by RUBRIC_WEIGHTS (stronger evidence -> larger weight) and earns credit 0..1:
-      rule 1 E/I: 1 inside the 1/3..2/3 band, else 0
-      rule 2 F / rule 3 J: 1 if present (always 1 for tables under MIN_RULE_SIZE), else 0
-      rule 4 S/N: 1 - |S - n/2| / (n/2)  (1 = half S, 0 = all S or all N)
+      rule 1 extraversion: 1 inside the 1/3..2/3 band, else 0
+      rule 2 high A / rule 3 high C: 1 if present (always 1 for groups under MIN_RULE_SIZE), else 0
+      rule 4 openness: 1 - |lowO - n/2| / (n/2)  (1 = half low, 0 = all low or all high)
     With weights 2/3/3/1 the score agrees with the tiers: tier 1 > 88.9%, tier 2 = 88.9%, tier 3 <= 77.8%.
     It measures agreement with the standard, not a predicted probability of a "good" group.
     """
@@ -101,9 +105,9 @@ def table_score(members: Sequence[tuple[int, int, int, int]]) -> float:
     w = RUBRIC_WEIGHTS
     credit = {
         "extraversion_band": 1.0 if _e_excess(n, e) < 1e-9 else 0.0,
-        "needs_feeling": 1.0 if small or t < n else 0.0,
-        "needs_judging": 1.0 if small or j > 0 else 0.0,
-        "sn_balance": 1.0 if n < 2 else 1 - abs(s - n / 2) / (n / 2),
+        "needs_agreeable": 1.0 if small or t < n else 0.0,
+        "needs_conscientious": 1.0 if small or j > 0 else 0.0,
+        "openness_mix": 1.0 if n < 2 else 1 - abs(s - n / 2) / (n / 2),
     }
     return 100.0 * sum(w[k] * credit[k] for k in w) / sum(w.values())
 
@@ -113,7 +117,7 @@ def layout_score(assignment: dict[str, str], students: Sequence[Student]) -> flo
     by_id = {s.student_id: s for s in students}
     tables: dict[str, list] = defaultdict(list)
     for seat, sid in assignment.items():
-        tables[table_of(seat)].append(axes(by_id[sid].mbti))
+        tables[table_of(seat)].append(flags(student_probs(by_id[sid])))
     total = sum(len(m) for m in tables.values())
     if total == 0:
         return 100.0
@@ -121,8 +125,8 @@ def layout_score(assignment: dict[str, str], students: Sequence[Student]) -> flo
 
 
 # ---------- strength-aware (probabilistic) versions ----------
-# Each member is (P(E), P(S), P(T), P(J)) from roster.student_probs; axes are assumed independent across
-# students and across the four scales. With 0/1 probabilities every function equals its letter version.
+# Each member is (P(high E), P(low O), P(low A), P(high C)) from roster.student_probs; assumed independent
+# across students and across the four traits. With 0/1 probabilities every function equals its flag version.
 
 def _count_dist(ps: Sequence[float]) -> list[float]:
     """Poisson-binomial: P(count == k) for k = 0..n, given each member's probability."""
@@ -151,20 +155,20 @@ def _rule_probs(probs: Sequence[Probs]) -> tuple[float, float, float, list[float
     if n < MIN_RULE_SIZE:
         p_f = p_j = 1.0
     else:
-        p_f = 1 - _prod(p[2] for p in probs)      # not everyone is T
-        p_j = 1 - _prod(1 - p[3] for p in probs)  # someone is J
+        p_f = 1 - _prod(p[2] for p in probs)      # not everyone is low A
+        p_j = 1 - _prod(1 - p[3] for p in probs)  # someone is high C
     return p_band, p_f, p_j, _count_dist([p[1] for p in probs])
 
 
 def table_score_expected(probs: Sequence[Probs]) -> float:
-    """Expected standard score in percent, taking each student's preference strength into account."""
+    """Expected standard score in percent, taking each student's uncertainty (score near median) into account."""
     n = len(probs)
     if n == 0:
         return 100.0
     p_band, p_f, p_j, s_dist = _rule_probs(probs)
     sn = 1.0 if n < 2 else sum(q * (1 - abs(k - n / 2) / (n / 2)) for k, q in enumerate(s_dist))
     w = RUBRIC_WEIGHTS
-    credit = {"extraversion_band": p_band, "needs_feeling": p_f, "needs_judging": p_j, "sn_balance": sn}
+    credit = {"extraversion_band": p_band, "needs_agreeable": p_f, "needs_conscientious": p_j, "openness_mix": sn}
     return 100.0 * sum(w[k] * credit[k] for k in w) / sum(w.values())
 
 
@@ -196,7 +200,7 @@ def layout_score_expected(assignment: dict[str, str], students: Sequence[Student
 def _table_cost(probs: Sequence[Probs]) -> float:
     """Expected rubric cost of one table (0 = all rules surely met, S/N balanced). Lower is better.
 
-    Members are (P(E), P(S), P(T), P(J)); with 0/1 values this is the plain letter-based cost.
+    Members are (P(high E), P(low O), P(low A), P(high C)); with 0/1 values this is the plain flag cost.
     """
     n = len(probs)
     if n == 0:
@@ -205,10 +209,10 @@ def _table_cost(probs: Sequence[Probs]) -> float:
     e_dist = _count_dist([p[0] for p in probs])
     s_dist = _count_dist([p[1] for p in probs])
     cost = (w["extraversion_band"] * sum(q * _e_excess(n, k) for k, q in enumerate(e_dist))
-            + w["sn_balance"] * sum(q * abs(k - n / 2) for k, q in enumerate(s_dist)))
+            + w["openness_mix"] * sum(q * abs(k - n / 2) for k, q in enumerate(s_dist)))
     if n >= MIN_RULE_SIZE:
-        cost += w["needs_feeling"] * _prod(p[2] for p in probs)
-        cost += w["needs_judging"] * _prod(1 - p[3] for p in probs)
+        cost += w["needs_agreeable"] * _prod(p[2] for p in probs)
+        cost += w["needs_conscientious"] * _prod(1 - p[3] for p in probs)
     return cost
 
 
@@ -256,13 +260,13 @@ def _local_search(seat_ids: Sequence[str], slots: list[str | None], students: Se
                     slots[i], slots[j] = slots[j], slots[i]
 
 
-def assign(students: Sequence[Student], seat_ids: Sequence[str], mode: str = "mbti",
+def assign(students: Sequence[Student], seat_ids: Sequence[str], mode: str = "traits",
            seed: int = 0) -> dict[str, str]:
     """seat_id -> student_id. Every student seated once; extra seats stay empty."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
     slots = _random_slots(students, seat_ids, seed)
-    if mode == "mbti":
+    if mode == "traits":
         _local_search(seat_ids, slots, students)
     return {seat: sid for seat, sid in zip(seat_ids, slots) if sid is not None}
 
@@ -282,14 +286,15 @@ def table_summary(assignment: dict[str, str], students: Sequence[Student]) -> li
     by_id = {s.student_id: s for s in students}
     tables: dict[str, list] = defaultdict(list)
     for seat, sid in assignment.items():
-        tables[table_of(seat)].append(axes(by_id[sid].mbti))
+        tables[table_of(seat)].append(flags(student_probs(by_id[sid])))
     probs = _tables_probs(assignment, students)
     lines = []
     for t in sorted(tables):
         m = tables[t]
-        n, e, s_, th, j = _counts(m)
+        n, e, lo_o, lo_a, c = _counts(m)
         rules = "  ".join(f"{k}={'ok' if v else 'FAIL'}" for k, v in table_rules(m).items())
-        lines.append(f"  table {t}: n={n:2d}  E={e} S={s_} T={th} J={j}  {rules}  tier={table_tier(m)}"
+        lines.append(f"  group {t}: n={n:2d}  highE={e} highA={n - lo_a} highC={c} highO={n - lo_o}"
+                     f"  {rules}  tier={table_tier(m)}"
                      f"  score={table_score(m):.0f}%  expected~{table_score_expected(probs[t]):.0f}%"
                      f"  risk(tier3)={table_tier3_risk(probs[t]):.0%}")
     return lines
@@ -320,10 +325,11 @@ def group_size_warnings(seat_ids: Sequence[str], assignment: dict[str, str] | No
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--roster", type=Path, required=True, help="students.csv: student_id,mbti,consent")
+    p.add_argument("--roster", type=Path, required=True,
+                   help="students.csv: student_id,consent + TIPI-J trait scores or tipi1..tipi10")
     p.add_argument("--seats", type=Path, required=True, help="seat map JSON (seatmap.py)")
     p.add_argument("--section", required=True, help="tables in this section, e.g. A,B")
-    p.add_argument("--mode", choices=MODES, default="mbti")
+    p.add_argument("--mode", choices=MODES, default="traits")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", type=Path, required=True, help="seating CSV for the next lesson")
     args = p.parse_args(argv)
@@ -350,7 +356,7 @@ def main(argv=None) -> int:
     base_exp = statistics.mean(
         layout_score_expected(assign(students, seat_ids, "random", s), students) for s in range(100))
     print(f"standard score {layout_score(assignment, students):.0f}% (random seating mean {base_score:.0f}%)")
-    print(f"expected score with preference strengths {layout_score_expected(assignment, students):.0f}%"
+    print(f"expected score with score uncertainty {layout_score_expected(assignment, students):.0f}%"
           f" (random seating mean {base_exp:.0f}%)")
     print(f"imbalance {imbalance(assignment, students):.2f} (random baseline mean {baseline:.2f})")
     for w in group_size_warnings(seat_ids, assignment):

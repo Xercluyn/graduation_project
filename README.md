@@ -147,12 +147,22 @@ laptop screen** in profile; with a laptop detected both count as `laptop`. The l
 the student**, or looking at it counts as `other`. **Head down without a device counts as not participating**,
 so writing on paper is a known limitation.
 
-## Seating experiment (MBTI)
+## Seating experiment (Big Five / TIPI-J)
 
-Purpose: test whether an MBTI-based seat change improves the class atmosphere, using this system as the
-measuring tool. **MBTI is self-reported** by students through a friend's MBTI web system; it is **never
-inferred from video**. Only consenting students take part, and analysis files use a pseudonymous
-`student_id` (no real names).
+Purpose: test whether a personality-based seat change improves the class atmosphere, using this system as the
+measuring tool. Personality is **self-reported** on the free Big Five questionnaire **TIPI-J** (Japanese Ten
+Item Personality Inventory, 小塩・阿部・カトローニ 2012; 10 items, 1–7); it is **never inferred from video**.
+Only consenting students take part, and analysis files use a pseudonymous `student_id` (no real names).
+TIPI-J is free for research use (cite 小塩ほか 2012; terms in [docs/grouping-evidence.md](docs/grouping-evidence.md)).
+Students never see each other's scores, and no type names or labels are shown.
+
+Roster `students.csv`: `student_id,consent` plus **either** the five trait scores
+`extraversion,agreeableness,conscientiousness,neuroticism,openness` (each 2–14) **or** the ten raw answers
+`tipi1..tipi10` (each 1–7), which the tool scores itself (each trait = positive item + (8 − reversed item):
+E = 1 + (8−6), A = 7 + (8−2), C = 3 + (8−8), N = 4 + (8−9), O = 5 + (8−10)). Use the official TIPI-J item
+wording and answer labels verbatim from the official form
+(https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf). Only rows with consent are kept. "High" on a trait means above the median of the
+consenting students (class-relative). Neuroticism is stored but not used.
 
 Protocol:
 
@@ -162,15 +172,16 @@ Protocol:
    letter in `seatmap.py`; press `n` to start the next group, ctrl+click to move a seat into the current
    group). A long table of 10 becomes two groups; with ~40 students that is about 8 groups (A-H). The
    seating tool warns about groups outside 4-6.
-2. **Seat change:** split the groups into a treatment section (MBTI-based seating) and a control section
-   (random seating). `--mode mbti` applies an evidence-graded grouping rubric per table (sources and
-   evidence grades: [docs/mbti-grouping-evidence.md](docs/mbti-grouping-evidence.md)):
-   1. E/I mix: extraverts are 1/3 to 2/3 of the table (too many extraverts brings more conflict)
-   2. at least one F per table (proxy for the team's minimum agreeableness)
-   3. at least one J per table (proxy for the team's conscientiousness)
-   4. S/N mixed (soft term, weak evidence)
+2. **Seat change:** split the groups into a treatment section (trait-based seating) and a control section
+   (random seating). `--mode traits` applies an evidence-graded grouping rubric per table (sources and
+   evidence grades: [docs/grouping-evidence.md](docs/grouping-evidence.md)):
+   1. `e_mix`: high-extraversion members are 1/3 to 2/3 of the table (too many extraverts hurts task focus;
+      Barry & Stewart 1997)
+   2. `has_high_A`: at least one high-agreeableness member (team minimum agreeableness; Bell 2007)
+   3. `has_high_C`: at least one high-conscientiousness member (team conscientiousness; Bell 2007)
+   4. `o_mix`: openness mixed (soft term, weak evidence)
 
-   There is no "compatible type pair" table: no evidence supports one. The tool prints `ok`/`FAIL` per rule
+   These are the traits the underlying studies measured. There is no "compatible pair" table: no evidence supports one. The tool prints `ok`/`FAIL` per rule
    and a tier for every table (standard v1.0: **1** all rules pass, **2** rules 1-3 pass, **3** rule 1, 2 or 3
    fails = avoid); a layout meets the standard when every table is tier 1 or 2. It also prints a **standard
    score in %** per table and for the whole layout (tier 1 > 88.9%, tier 2 = 88.9%, tier 3 ≤ 77.8%), next to
@@ -179,7 +190,7 @@ Protocol:
    next layout:
 
    ```powershell
-   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B,C,D --mode mbti
+   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B,C,D --mode traits --seed 0 --out runs/seating_next.csv
    .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section E,F,G,H --mode random --seed 1
    ```
 
@@ -214,15 +225,17 @@ Protocol:
    standard can't be confirmed or rejected; `--fit` (weight tuning, suggestion only) needs at least 30.
    Rotating small work groups (4–6) over lessons, if the teacher allows, gives far more data.
 
-**Preference strength (optional, more accurate):** add `e_pct,s_pct,t_pct,j_pct` to `students.csv`
-(0–100 = % preference for E/S/T/J from the MBTI web system, all four or none). Borderline students then
-count as uncertain: each table also shows `expected~xx%` and `risk(tier3)=yy%` (chance the table really
-fails a main rule), and the seat search minimises that risk. Without the columns the results are unchanged.
+**Measurement uncertainty:** a 2-item scale is noisy, so each student gets a probability of being high on
+each trait, P(high) = Φ((score − class median) / SEM) with SEM = 1.5 points (a stated assumption, constant
+`SEM` in `roster.py`, roughly what TIPI-J test-retest reliability ~0.6–0.8 and SD ~2.5 imply); a student
+exactly at the median gets 0.5. Each table also shows `expected~xx%` (expected standard score) and
+`risk(tier3)=yy%` (chance the table really fails a main rule), computed with a Poisson-binomial model that
+assumes independence, and the seat search minimises that risk.
 
-Limitations to state in the thesis: changing seats needs the **teacher's OK**; MBTI has limited test-retest
-reliability (Pittenger reports about half of people change at least one letter on a 5-week retest), so
-students near a cut-off are effectively unknown on that axis; there is **no evidence for pairwise type
-compatibility**, and personality-composition effects on team outcomes are **small** in meta-analyses; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
+Limitations to state in the thesis: changing seats needs the **teacher's OK**; TIPI-J has only two items per
+trait, so its reliability is low and students near the class median are effectively unknown on that trait;
+"high" is relative to the class median, so it depends on who is in the class; the probabilities assume
+independence; there is **no evidence for pairwise personality compatibility**, and personality-composition effects on team outcomes are **small** in meta-analyses; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
 lessons per phase), and lesson content differs between lessons (the control section is there to absorb that).
 
 ## Usage (Stage 1: single-person webcam self-test)
@@ -321,7 +334,7 @@ of yourself first. Do it alone, in the empty classroom:
 - `attention/classlevel/report.py`: class-level plot with lesson events; per-student heatmap and table
 - `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
 - `attention/classlevel/seatmap.py`: click tool to make the seat map (`--auto` pre-fill)
-- `attention/classlevel/roster.py`, `seating.py`: consenting MBTI roster and MBTI-balanced / random seating
+- `attention/classlevel/roster.py`, `seating.py`: consenting TIPI-J (Big Five) roster and trait-balanced / random seating
 - `attention/classlevel/compare.py`: seating experiment, before/after per group and student, DiD + bootstrap CI
 
 ## Roadmap
@@ -337,7 +350,7 @@ of yourself first. Do it alone, in the empty classroom:
    Align with lesson events, post-lesson report, validate against quizzes or self-reports.
 5. **Stage 5**: improve per-student accuracy for volunteers (per-seat calibration from
    `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.
-6. **Seating experiment**: MBTI-based (self-reported) seat change in treatment tables vs random in control
+6. **Seating experiment**: Big Five (TIPI-J, self-reported) seat change in treatment tables vs random in control
    tables, measured before/after with `attention.classlevel.compare` (needs the teacher's OK).
 7. **Later phase - AI daily summary** (design only): a trustworthy Japanese summary of each lesson from the
    computed numbers (never the video), checked automatically. See `docs/ai-daily-summary.md`.

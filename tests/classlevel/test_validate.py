@@ -5,7 +5,7 @@ import random
 import pytest
 
 from attention.classlevel import seating
-from attention.classlevel.roster import MBTI_TYPES, axes
+from attention.classlevel.roster import TRAITS, load_roster
 from attention.classlevel.validate import (
     RULE_KEYS,
     expected_credits,
@@ -19,11 +19,16 @@ PER_TABLE = 5
 
 
 def _write_students(path, n=20, seed=0):
+    """Random TIPI-J trait scores; returns student_id -> rule probabilities as the roster computes them."""
     rng = random.Random(seed)
-    types = {f"S{i:02d}": rng.choice(MBTI_TYPES) for i in range(n)}
-    path.write_text("student_id,mbti,consent\n" + "".join(f"{s},{t},yes\n" for s, t in types.items()),
-                    encoding="utf-8")
-    return types
+    lines = "".join(f"S{i:02d},yes," + ",".join(str(rng.randint(2, 14)) for _ in TRAITS) + "\n"
+                    for i in range(n))
+    path.write_text("student_id,consent," + ",".join(TRAITS) + "\n" + lines, encoding="utf-8")
+    return {s.student_id: s.probs for s in load_roster(path)}
+
+
+def _flags(code):
+    return tuple(int(c) for c in code)
 
 
 def make_experiment(tmp_path, n_lessons, attention, seed=0):
@@ -41,8 +46,8 @@ def make_experiment(tmp_path, n_lessons, attention, seed=0):
             fh.write("seat_id,student_id\n" + "".join(f"{s},{sid}\n" for s, sid in seating_map.items()))
         lines = ["start,end,seat,frames,present,attentive,head_down,distracted,unknown"]
         for t in TABLES:
-            members = [axes(types[sid]) for s, sid in seating_map.items() if s.startswith(t)]
-            score = seating.table_score(members)
+            members = [types[sid] for s, sid in seating_map.items() if s.startswith(t)]
+            score = seating.table_score_expected(members)
             att = min(1.0, max(0.0, attention(score, rng)))
             for i in range(1, PER_TABLE + 1):
                 lines.append(f"0,60,{t}{i},10,10,{att:.4f},{1 - att:.4f},0.0000,0.0000")
@@ -72,17 +77,17 @@ def _p_line(out):
 
 # ---------- scoring ----------
 
-@pytest.mark.parametrize("types", [
-    ["ENFJ", "ESTP", "ISTJ", "INFP", "INTP"],
-    ["ESTJ", "ENTP", "INTJ", "INTP", "ENTJ"],
-    ["ENFP", "ESTP", "ISFP", "INFP", "ESFP"],
-    ["ENFJ", "ENTP", "INFJ", "INTP", "INFP"],
-    ["ENFJ", "ESTJ", "ESFP", "ENTP", "INFJ"],
-    ["ESTJ", "ISTJ"],
-    ["INFP"],
+@pytest.mark.parametrize("codes", [
+    ["1001", "1110", "0111", "0000", "0010"],
+    ["1111", "1010", "0011", "0010", "1011"],
+    ["1000", "1110", "0100", "0000", "1100"],
+    ["1001", "1010", "0001", "0010", "0000"],
+    ["1001", "1111", "1100", "1010", "0001"],
+    ["1111", "0111"],
+    ["0000"],
 ])
-def test_letters_match_seating_score(types):
-    members = [axes(t) for t in types]
+def test_flags_match_seating_score(codes):
+    members = [_flags(c) for c in codes]
     got = score_from_credits(expected_credits([tuple(map(float, m)) for m in members]))
     assert got == pytest.approx(seating.table_score(members))
 

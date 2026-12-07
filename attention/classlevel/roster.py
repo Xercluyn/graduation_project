@@ -1,95 +1,147 @@
-"""Pseudonymous student roster for the seating experiment.
+"""Pseudonymous student roster for the grouping (seating) experiment.
 
-`students.csv` comes from the (separate) MBTI web system: `student_id,mbti,consent`, optionally with
-`e_pct,s_pct,t_pct,j_pct` = the % preference for E, S, T and J (0-100) the MBTI system reports. When given,
-these are used as the probability of each letter, so borderline students (e.g. 52% E) count as uncertain
-(an approximation; see docs/mbti-grouping-evidence.md).
-MBTI is always self-reported by the student -- it is never inferred from video.
+`students.csv` comes from the (separate) questionnaire web system. Personality is measured with the Big Five
+short form TIPI-J (Japanese Ten Item Personality Inventory, Oshio, Abe & Cutrone 2012): 10 answers on a 1-7
+scale, two per trait. The CSV has `student_id,consent` plus EITHER the five trait scores
+`extraversion,agreeableness,conscientiousness,neuroticism,openness` (2-14 each) OR the raw answers
+`tipi1..tipi10` (1-7 each), which are scored here (see `tipi_scores`).
+
+The grouping rules need "high" / "low" per trait. High = above the median of the consenting students in the
+roster. Two items per trait are noisy, so a student near the median is uncertain: P(high) =
+Phi((score - median) / SEM), with SEM an assumed measurement error (docs/grouping-evidence.md). These
+probabilities feed seating.py in the slot order of `Probs`.
+
+Scores are always self-reported by the student -- never inferred from video.
 Only students with consent are kept, and ids are pseudonyms (no real names in analysis files).
 """
 
 from __future__ import annotations
 
 import csv
+import math
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
-MBTI_TYPES = tuple(
-    a + b + c + d for a in "EI" for b in "SN" for c in "TF" for d in "JP"
-)
+TRAITS = ("extraversion", "agreeableness", "conscientiousness", "neuroticism", "openness")
+TRAIT_RANGE = (2.0, 14.0)  # TIPI-J: two items of 1..7
+ITEM_RANGE = (1.0, 7.0)
+ITEM_COLUMNS = tuple(f"tipi{i}" for i in range(1, 11))
+# TIPI-J key: trait -> (positive item, reversed item), 1-based. Trait = item_pos + (8 - item_rev).
+TIPI_KEY = {
+    "extraversion": (1, 6),
+    "agreeableness": (7, 2),
+    "conscientiousness": (3, 8),
+    "neuroticism": (4, 9),
+    "openness": (5, 10),
+}
+SEM = 1.5  # assumed measurement error of one trait score (2..14 scale); see docs/grouping-evidence.md
 CONSENT_YES = {"yes", "y", "true", "1"}
 
-
-PCT_COLUMNS = ("e_pct", "s_pct", "t_pct", "j_pct")
-
+Traits = tuple[float, float, float, float, float]  # in TRAITS order
+# Slots used by the grouping rules: (P(high E), P(low O), P(low A), P(high C)).
+# The order matches the rules' internal count order (E band, O mix, A presence, C presence).
 Probs = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
 class Student:
     student_id: str
-    mbti: str
-    probs: Probs | None = None  # (P(E), P(S), P(T), P(J)); None = letters taken as certain
+    probs: Probs
+    traits: Traits | None = None
 
 
-def axes(mbti: str) -> tuple[int, int, int, int]:
-    """1 for E, S, T, J; 0 for I, N, F, P."""
-    mbti = mbti.upper()
-    if mbti not in MBTI_TYPES:
-        raise ValueError(f"invalid MBTI type {mbti!r}")
-    return tuple(int(ch in "ESTJ") for ch in mbti)  # type: ignore[return-value]
+def tipi_scores(items: Sequence[float]) -> Traits:
+    """Ten TIPI-J answers (1..7, questionnaire order) -> five trait scores (2..14) in TRAITS order."""
+    if len(items) != 10:
+        raise ValueError(f"TIPI-J needs 10 answers, got {len(items)}")
+    lo, hi = ITEM_RANGE
+    for i, v in enumerate(items, start=1):
+        if not lo <= v <= hi:
+            raise ValueError(f"tipi{i} = {v:g} outside {lo:g}..{hi:g}")
+    return tuple(items[pos - 1] + (8 - items[rev - 1])  # type: ignore[return-value]
+                 for pos, rev in (TIPI_KEY[t] for t in TRAITS))
+
+
+def _phi(z: float) -> float:
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
+
+
+def class_probs(traits: Sequence[Traits], sem: float = SEM) -> list[Probs]:
+    """Rule probabilities per student, relative to this group of students' medians."""
+    if not traits:
+        return []
+    med = [statistics.median(t[k] for t in traits) for k in range(len(TRAITS))]
+    ie, ia, ic, io = (TRAITS.index(n) for n in ("extraversion", "agreeableness", "conscientiousness", "openness"))
+
+    def high(t: Traits, k: int) -> float:
+        return _phi((t[k] - med[k]) / sem)
+
+    return [(high(t, ie), 1 - high(t, io), 1 - high(t, ia), high(t, ic)) for t in traits]
 
 
 def student_probs(s: Student) -> Probs:
-    """(P(E), P(S), P(T), P(J)): the strength-based probabilities, or 0/1 from the letters."""
-    if s.probs is not None:
-        return s.probs
-    return tuple(float(x) for x in axes(s.mbti))  # type: ignore[return-value]
+    """(P(high E), P(low O), P(low A), P(high C))."""
+    return s.probs
 
 
-def _parse_probs(row: dict[str, str], mbti: str, where: str) -> Probs | None:
-    vals = [row.get(c, "") for c in PCT_COLUMNS]
-    if not any(vals):
-        return None
+def flags(p: Probs) -> tuple[int, int, int, int]:
+    """Rounded 0/1 view of the probabilities (>= 0.5 -> 1), used by the letter-style score and tiers."""
+    return tuple(int(x >= 0.5) for x in p)  # type: ignore[return-value]
+
+
+def _number(raw: str, col: str, where: str, rng: tuple[float, float]) -> float:
+    try:
+        v = float(raw)
+    except ValueError:
+        raise ValueError(f"{where}: {col} {raw!r} is not a number") from None
+    if not rng[0] <= v <= rng[1]:
+        raise ValueError(f"{where}: {col} {v:g} outside {rng[0]:g}..{rng[1]:g}")
+    return v
+
+
+def _row_traits(row: dict[str, str], mode: str, where: str) -> Traits:
+    if mode == "traits":
+        vals = [row.get(c, "") for c in TRAITS]
+        if not all(vals):
+            raise ValueError(f"{where}: missing trait score(s); give all of {','.join(TRAITS)}")
+        return tuple(_number(v, c, where, TRAIT_RANGE) for c, v in zip(TRAITS, vals))  # type: ignore[return-value]
+    vals = [row.get(c, "") for c in ITEM_COLUMNS]
     if not all(vals):
-        raise ValueError(f"{where}: give all of {','.join(PCT_COLUMNS)} or none")
-    probs = []
-    for col, raw, bit in zip(PCT_COLUMNS, vals, axes(mbti)):
-        try:
-            pct = float(raw)
-        except ValueError:
-            raise ValueError(f"{where}: {col} {raw!r} is not a number") from None
-        if not 0 <= pct <= 100:
-            raise ValueError(f"{where}: {col} {pct:g} outside 0..100")
-        if (bit and pct < 50) or (not bit and pct > 50):
-            raise ValueError(f"{where}: {col} {pct:g} contradicts type {mbti}")
-        probs.append(pct / 100)
-    return tuple(probs)  # type: ignore[return-value]
+        raise ValueError(f"{where}: missing answer(s); give all of tipi1..tipi10")
+    return tipi_scores([_number(v, c, where, ITEM_RANGE) for c, v in zip(ITEM_COLUMNS, vals)])
 
 
-def load_roster(path: str | Path) -> list[Student]:
-    """Consenting students from a `student_id,mbti,consent[,e_pct,s_pct,t_pct,j_pct]` CSV (header required)."""
-    students: list[Student] = []
+def load_roster(path: str | Path, sem: float = SEM) -> list[Student]:
+    """Consenting students from `student_id,consent` + trait scores or tipi1..tipi10 (header required)."""
+    rows: list[tuple[str, Traits]] = []
     seen: set[str] = set()
     with Path(path).open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         fields = {f.strip().lower() for f in (reader.fieldnames or [])}
-        missing = {"student_id", "mbti", "consent"} - fields
+        missing = {"student_id", "consent"} - fields
         if missing:
-            raise ValueError(f"{path}: header must contain student_id,mbti,consent (missing {sorted(missing)})")
+            raise ValueError(f"{path}: header must contain student_id,consent (missing {sorted(missing)})")
+        if set(TRAITS) <= fields:
+            mode = "traits"
+        elif set(ITEM_COLUMNS) <= fields:
+            mode = "items"
+        else:
+            raise ValueError(f"{path}: header must contain the trait columns {','.join(TRAITS)} "
+                             "or the answers tipi1..tipi10")
         for n, raw in enumerate(reader, start=2):
             row = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k}
             if not any(row.values()):
                 continue
-            sid, mbti = row["student_id"], row["mbti"].upper()
+            sid = row["student_id"]
             if not sid:
                 raise ValueError(f"{path}:{n}: empty student_id")
-            if mbti not in MBTI_TYPES:
-                raise ValueError(f"{path}:{n}: invalid MBTI type {row['mbti']!r} for {sid}")
             if sid in seen:
                 raise ValueError(f"{path}:{n}: duplicate student_id {sid}")
             seen.add(sid)
-            probs = _parse_probs(row, mbti, f"{path}:{n}")
-            if row["consent"].lower() in CONSENT_YES:
-                students.append(Student(sid, mbti, probs))
-    return students
+            if row["consent"].lower() not in CONSENT_YES:
+                continue  # no consent: do not even parse the answers
+            rows.append((sid, _row_traits(row, mode, f"{path}:{n}")))
+    probs = class_probs([t for _, t in rows], sem)
+    return [Student(sid, p, t) for (sid, t), p in zip(rows, probs)]
