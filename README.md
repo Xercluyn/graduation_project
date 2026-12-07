@@ -158,19 +158,36 @@ Protocol:
 
 1. **Baseline (2-3 lessons):** record with the current seating and `--seats`; for each lesson write a
    seating file `seat_id,student_id` (e.g. `A3,s017`).
-2. **Seat change:** split the tables into a treatment section (MBTI-based seating) and a control section
-   (random seating), then generate the next layout:
+   **Groups:** a "table" in the analysis is one group of **4-6 students** who sit together (one seat-id
+   letter in `seatmap.py`; press `n` to start the next group, ctrl+click to move a seat into the current
+   group). A long table of 10 becomes two groups; with ~40 students that is about 8 groups (A-H). The
+   seating tool warns about groups outside 4-6.
+2. **Seat change:** split the groups into a treatment section (MBTI-based seating) and a control section
+   (random seating). `--mode mbti` applies an evidence-graded grouping rubric per table (sources and
+   evidence grades: [docs/mbti-grouping-evidence.md](docs/mbti-grouping-evidence.md)):
+   1. E/I mix: extraverts are 1/3 to 2/3 of the table (too many extraverts brings more conflict)
+   2. at least one F per table (proxy for the team's minimum agreeableness)
+   3. at least one J per table (proxy for the team's conscientiousness)
+   4. S/N mixed (soft term, weak evidence)
+
+   There is no "compatible type pair" table: no evidence supports one. The tool prints `ok`/`FAIL` per rule
+   and a tier for every table (standard v1.0: **1** all rules pass, **2** rules 1-3 pass, **3** rule 1, 2 or 3
+   fails = avoid); a layout meets the standard when every table is tier 1 or 2. It also prints a **standard
+   score in %** per table and for the whole layout (tier 1 > 88.9%, tier 2 = 88.9%, tier 3 ≤ 77.8%), next to
+   the mean for random seating. The % is agreement with the standard, not a predicted success rate. After the seat change, give the groups **structured cooperative tasks** (shared goal,
+   individual roles): cooperative structure has far stronger evidence than any personality mix. Generate the
+   next layout:
 
    ```powershell
-   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B --mode mbti
-   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section C,D --mode random --seed 1
+   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B,C,D --mode mbti
+   .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section E,F,G,H --mode random --seed 1
    ```
 
 3. **After (2-3 lessons):** record again the same way.
 4. **Compare:** list the lessons in `experiment.json` (paths relative to it):
 
    ```json
-   {"treatment": ["A", "B"], "control": ["C", "D"],
+   {"treatment": ["A", "B", "C", "D"], "control": ["E", "F", "G", "H"],
     "sessions": [
       {"seats_csv": "l1.class.seats.csv", "seating_csv": "l1.seating.csv", "phase": "before"},
       {"seats_csv": "l2.class.seats.csv", "seating_csv": "l2.seating.csv", "phase": "before"},
@@ -185,9 +202,27 @@ Protocol:
    Output: `compare_groups.csv` (per group and phase), `compare_students.csv` (per student, before/after,
    paired difference), `compare.png`, and a printed difference-in-differences on `attentive_of_judged`
    ((treatment after - before) - (control after - before)) with a bootstrap 95% CI over lessons.
+5. **Check the standard in this class:** does a higher standard score go with higher attention?
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.classlevel.validate runs/experiment/experiment.json --roster students.csv
+   .\.venv\Scripts\python -m attention.classlevel.validate runs/experiment/experiment.json --roster students.csv --fit
+   ```
+
+   Prints the Spearman correlation between table score and `attentive_of_judged`, a permutation p-value
+   (tables compared within the same lesson), and `validate.csv`. Under 15 table-lessons it warns that the
+   standard can't be confirmed or rejected; `--fit` (weight tuning, suggestion only) needs at least 30.
+   Rotating small work groups (4–6) over lessons, if the teacher allows, gives far more data.
+
+**Preference strength (optional, more accurate):** add `e_pct,s_pct,t_pct,j_pct` to `students.csv`
+(0–100 = % preference for E/S/T/J from the MBTI web system, all four or none). Borderline students then
+count as uncertain: each table also shows `expected~xx%` and `risk(tier3)=yy%` (chance the table really
+fails a main rule), and the seat search minimises that risk. Without the columns the results are unchanged.
 
 Limitations to state in the thesis: changing seats needs the **teacher's OK**; MBTI has limited test-retest
-reliability; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
+reliability (Pittenger reports about half of people change at least one letter on a 5-week retest), so
+students near a cut-off are effectively unknown on that axis; there is **no evidence for pairwise type
+compatibility**, and personality-composition effects on team outcomes are **small** in meta-analyses; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
 lessons per phase), and lesson content differs between lessons (the control section is there to absorb that).
 
 ## Usage (Stage 1: single-person webcam self-test)

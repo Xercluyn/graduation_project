@@ -4,8 +4,12 @@
     python -m attention.classlevel.seatmap lesson.mp4 --frame-at 60 --auto --out runs/seats.json
 
 Click where the HEAD of whoever sits in each seat appears (seated height).
-  left click   add a seat (ids A1, A2, ... ; press `n` to start the next table: B1, B2, ...)
+  left click   add a seat (ids A1, A2, ... ; press `n` to start the next group: B1, B2, ...)
+  ctrl+click   move the nearest seat into the current group (e.g. to split `--auto` seats into groups)
   right click  remove the nearest seat
+  n / p        next / previous group letter
+A "table" in the analysis is one group letter. Make groups of 4-6 students who sit together (both sides
+of a long table count), so a long table of 10 becomes two groups.
   + / -        grow / shrink the match radius (max_dist, shown as circles)
   s            save        q / Esc   quit (asks nothing; save first)
 
@@ -61,6 +65,20 @@ def remove_nearest(seats: list[Seat], x: float, y: float, max_dist: float = math
     if math.hypot(seats[i].x - x, seats[i].y - y) > max_dist:
         return seats
     return seats[:i] + seats[i + 1:]
+
+
+def relabel_nearest(seats: list[Seat], x: float, y: float, table: str,
+                    max_dist: float = math.inf) -> list[Seat]:
+    """Move the seat nearest to (x, y) into group `table` (new id there); position unchanged."""
+    if not seats:
+        return seats
+    i = min(range(len(seats)), key=lambda k: math.hypot(seats[k].x - x, seats[k].y - y))
+    s = seats[i]
+    if math.hypot(s.x - x, s.y - y) > max_dist or re.fullmatch(rf"{re.escape(table)}\d+", s.id):
+        return seats
+    others = seats[:i] + seats[i + 1:]
+    new_id = next_seat_id([o.id for o in others], table)
+    return seats[:i] + [Seat(new_id, s.x, s.y)] + seats[i + 1:]
 
 
 def seats_from_points(points: list[tuple[float, float]], table: str = "A") -> list[Seat]:
@@ -131,7 +149,9 @@ def main(argv=None) -> int:
 
     def on_mouse(event, x, y, flags, param):
         table = table_letter(state["table_idx"])
-        if event == cv2.EVENT_LBUTTONDOWN:
+        if event == cv2.EVENT_LBUTTONDOWN and flags & cv2.EVENT_FLAG_CTRLKEY:
+            state["seats"] = relabel_nearest(state["seats"], x, y, table, state["max_dist"] * 2)
+        elif event == cv2.EVENT_LBUTTONDOWN:
             state["seats"] = add_seat(state["seats"], x, y, table)
         elif event == cv2.EVENT_RBUTTONDOWN:
             state["seats"] = remove_nearest(state["seats"], x, y, state["max_dist"] * 2)
@@ -148,6 +168,8 @@ def main(argv=None) -> int:
             break
         if key == ord("n"):
             state["table_idx"] += 1
+        elif key == ord("p"):
+            state["table_idx"] = max(0, state["table_idx"] - 1)
         elif key in (ord("+"), ord("=")):
             state["max_dist"] *= 1.1
         elif key == ord("-"):
