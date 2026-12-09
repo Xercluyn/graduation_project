@@ -213,6 +213,11 @@ Pass `--tuned` once the thresholds are tuned (otherwise the summary says they ar
 .\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv --backend local --model qwen3:8b
 ```
 
+The template is the default and the recommended output. In a first test on a synthetic 90-minute lesson,
+Qwen3 8B passed the checks only after one retry (the first try left out a number), took 122 s on the CPU,
+wrote a less informative headline and repeated one phase figure; the checks catch wrong facts, not clumsy
+wording. Use `--backend local` to compare models (e.g. a 14B model later), not as the everyday summary.
+
 **Ollama setup (free, offline after the download):**
 
 ```powershell
