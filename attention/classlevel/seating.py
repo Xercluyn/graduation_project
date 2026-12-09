@@ -15,17 +15,27 @@ that a group really fails rule 1, 2 or 3. There are no "compatible personality p
 `random` mode is the control condition. Scores come from the students' own questionnaire answers, never from video.
 The output `seat_id,student_id` CSV is the per-lesson "names" file used by the report
 (`seats.load_names`), with pseudonymous ids instead of names.
+
+`--groups-out groups.json` also writes (or extends) the layout file handed to the classroom laptop
+(docs/architecture.md): per group its section, size, standard score/tier, expected score, tier-3 risk and
+members (seat + pseudonymous student_id). No trait scores or probabilities are written. Run once for the
+treatment section (`--mode traits`) and once for the control section (`--mode random`) with the same file.
+
+This module and roster.py / seats.py use only the standard library, so the web back end can import them
+(`pip install` the repo without the `cv` extra).
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 import re
 import statistics
 import sys
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
@@ -33,6 +43,9 @@ from .roster import Probs, Student, flags, load_roster, student_probs
 from .seats import SeatMap
 
 MODES = ("traits", "random")
+SECTIONS = ("treatment", "control")
+STANDARD_VERSION = "v1.0"
+MODE_SECTION = {"traits": "treatment", "random": "control"}
 
 
 def table_of(seat_id: str) -> str:
@@ -300,6 +313,138 @@ def table_summary(assignment: dict[str, str], students: Sequence[Student]) -> li
     return lines
 
 
+# ---------- groups.json (web back end -> classroom laptop) ----------
+
+GROUP_KEYS = ("section", "size", "score", "tier", "expected", "risk_tier3", "members")
+MEMBER_KEYS = ("seat", "student_id")
+
+
+def export_groups(assignment: dict[str, str], students: Sequence[Student], sections: dict[str, str],
+                  layout_id: str | None = None, created: str | None = None) -> dict:
+    """groups.json content for a seating layout (docs/architecture.md).
+
+    assignment: seat_id -> pseudonymous student_id; sections: group letter -> "treatment" | "control".
+    score / expected are fractions 0..1 (the CLI prints them in %), risk_tier3 is a probability.
+    Only pseudonymous ids and group-level numbers are written: no trait scores or probabilities.
+    """
+    by_id = {s.student_id: s for s in students}
+    missing = sorted({sid for sid in assignment.values() if sid not in by_id})
+    if missing:
+        raise ValueError(f"students not in the roster: {missing}")
+    sec = {k.upper(): v for k, v in sections.items()}
+    members: dict[str, list[str]] = defaultdict(list)
+    for seat in assignment:
+        members[table_of(seat).upper()].append(seat)
+    groups = {}
+    for g in sorted(members):
+        if g not in sec:
+            raise ValueError(f"group {g} has no section (give treatment or control)")
+        if sec[g] not in SECTIONS:
+            raise ValueError(f"group {g}: section must be one of {SECTIONS}, got {sec[g]!r}")
+        seats = sorted(members[g], key=lambda s: (len(s), s))
+        probs = [student_probs(by_id[assignment[s]]) for s in seats]
+        fl = [flags(p) for p in probs]
+        groups[g] = {
+            "section": sec[g],
+            "size": len(seats),
+            "score": round(table_score(fl) / 100, 4),
+            "tier": table_tier(fl),
+            "expected": round(table_score_expected(probs) / 100, 4),
+            "risk_tier3": round(table_tier3_risk(probs), 4),
+            "members": [{"seat": s, "student_id": assignment[s]} for s in seats],
+        }
+    now = datetime.now(timezone.utc)
+    return {
+        "standard": STANDARD_VERSION,
+        "layout_id": layout_id or now.strftime("layout-%Y%m%d-%H%M%S"),
+        "created": created or now.isoformat(timespec="seconds"),
+        "groups": groups,
+    }
+
+
+def validate_groups(data: dict) -> dict:
+    """Check a groups.json structure; returns it unchanged or raises ValueError."""
+    if not isinstance(data, dict):
+        raise ValueError("groups.json must be a JSON object")
+    for k in ("standard", "layout_id", "created", "groups"):
+        if k not in data:
+            raise ValueError(f"groups.json: missing {k!r}")
+    groups = data["groups"]
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError("groups.json: 'groups' must be a non-empty object")
+    seen_seats: set[str] = set()
+    seen_ids: set[str] = set()
+    for g, info in groups.items():
+        where = f"groups.json group {g}"
+        if not re.fullmatch(r"[A-Za-z]+", g):
+            raise ValueError(f"{where}: group key must be letters (the seat-map letter)")
+        if not isinstance(info, dict):
+            raise ValueError(f"{where}: must be an object")
+        extra = set(info) - set(GROUP_KEYS)
+        if extra:
+            raise ValueError(f"{where}: unexpected keys {sorted(extra)} (no trait data allowed)")
+        for k in GROUP_KEYS:
+            if k not in info:
+                raise ValueError(f"{where}: missing {k!r}")
+        if info["section"] not in SECTIONS:
+            raise ValueError(f"{where}: section must be one of {SECTIONS}")
+        if info["tier"] not in (1, 2, 3):
+            raise ValueError(f"{where}: tier must be 1, 2 or 3")
+        for k in ("score", "expected", "risk_tier3"):
+            v = info[k]
+            if not isinstance(v, (int, float)) or not 0 <= v <= 1:
+                raise ValueError(f"{where}: {k} must be a number in 0..1")
+        mem = info["members"]
+        if not isinstance(mem, list):
+            raise ValueError(f"{where}: members must be a list")
+        if info["size"] != len(mem):
+            raise ValueError(f"{where}: size {info['size']} != {len(mem)} members")
+        for m in mem:
+            if not isinstance(m, dict) or set(m) != set(MEMBER_KEYS):
+                raise ValueError(f"{where}: each member must be exactly {{seat, student_id}}")
+            seat, sid = str(m["seat"]), str(m["student_id"])
+            if table_of(seat).upper() != g.upper():
+                raise ValueError(f"{where}: seat {seat} does not belong to group {g}")
+            if seat in seen_seats:
+                raise ValueError(f"groups.json: seat {seat} listed twice")
+            if sid in seen_ids:
+                raise ValueError(f"groups.json: student_id {sid} listed twice")
+            seen_seats.add(seat)
+            seen_ids.add(sid)
+    return data
+
+
+def write_groups_json(data: dict, path: str | Path) -> None:
+    validate_groups(data)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def load_groups_json(path: str | Path) -> dict:
+    return validate_groups(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def merge_groups(old: dict, new: dict) -> dict:
+    """Add/replace `new`'s groups in `old` (same layout); keeps old's layout_id."""
+    groups = dict(old["groups"])
+    groups.update(new["groups"])
+    return validate_groups({**old, "created": new["created"], "groups": groups})
+
+
+def groups_sections(data: dict) -> dict[str, list[str]]:
+    """{"treatment": [letters], "control": [letters]} from a groups.json structure."""
+    out: dict[str, list[str]] = {s: [] for s in SECTIONS}
+    for g, info in sorted(data["groups"].items()):
+        out[info["section"]].append(g.upper())
+    return out
+
+
+def groups_seating(data: dict) -> dict[str, str]:
+    """seat_id -> student_id from a groups.json structure."""
+    return {m["seat"]: m["student_id"] for info in data["groups"].values() for m in info["members"]}
+
+
 GROUP_SIZE = (4, 6)  # the rubric is meant for small work groups; at 10 almost any mix passes
 
 
@@ -332,6 +477,9 @@ def main(argv=None) -> int:
     p.add_argument("--mode", choices=MODES, default="traits")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", type=Path, required=True, help="seating CSV for the next lesson")
+    p.add_argument("--groups-out", type=Path,
+                   help="write/extend groups.json for the laptop (section: traits -> treatment, random -> control)")
+    p.add_argument("--layout-id", help="layout id for a new groups.json (default: layout-<UTC time>)")
     args = p.parse_args(argv)
 
     section = {t.strip().upper() for t in args.section.split(",") if t.strip()}
@@ -346,6 +494,16 @@ def main(argv=None) -> int:
         print(exc)
         return 1
     write_seating(assignment, args.out)
+    if args.groups_out:
+        sec = {table_of(s).upper(): MODE_SECTION[args.mode] for s in seat_ids}
+        try:
+            data = export_groups(assignment, students, sec, args.layout_id)
+            if args.groups_out.exists():
+                data = merge_groups(load_groups_json(args.groups_out), data)
+            write_groups_json(data, args.groups_out)
+        except ValueError as exc:
+            print(f"groups.json: {exc}")
+            return 1
 
     baseline = statistics.mean(
         imbalance(assign(students, seat_ids, "random", s), students) for s in range(100))
@@ -361,7 +519,7 @@ def main(argv=None) -> int:
     print(f"imbalance {imbalance(assignment, students):.2f} (random baseline mean {baseline:.2f})")
     for w in group_size_warnings(seat_ids, assignment):
         print(f"warning: {w}")
-    print(f"saved {args.out}")
+    print(f"saved {args.out}" + (f" and {args.groups_out}" if args.groups_out else ""))
     return 0
 
 

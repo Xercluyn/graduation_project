@@ -7,13 +7,18 @@ Complements the attention label (`label.py`) with participation / body-language 
                 turned around (to people behind, or away from the front).
 - head_height:  head height above the shoulder line, in body scales (low = slumped / leaning down).
 - activity():   mean keypoint movement between two sampled frames, in body scales (fidgeting).
+- body_activity(): the same on head + shoulders only (used for participation, so typing does not
+                count as fidgeting); hand_activity(): the same on the wrists (writing / typing).
+- wrist_on_keyboard(): a wrist inside the keyboard area of a detected laptop.
+- leaning_back(): head upright above the shoulders (not hunched toward the screen).
 
 Body scale = shoulder width when both shoulders are visible, else twice the nose-to-ear/eye
 distance. Thresholds are untuned defaults until checked on a self-test recording.
 
 Participation (decided 2026-12-02; hand raising was dropped because it is rare in this class):
-a student participates in a frame when they move little (activity <= max_activity) AND their
-head faces either their own laptop or the front/teacher (`facing_target`). On a still image the
+a student participates in a frame when they move little (body activity <= max_activity) AND their
+head faces either their own laptop or the front/teacher (`facing_target`), or they are writing.
+Resting and passive laptop use (hands off / leaning back for minutes) never count (2026-12-09). On a still image the
 detector jitter alone gave activity ~0.02-0.12, so max_activity=0.3 sits above that noise floor.
 """
 
@@ -37,6 +42,10 @@ from ..sideview.features import (
     R_EYE,
     R_SHOULDER,
 )
+
+L_WRIST, R_WRIST = 9, 10  # COCO keypoint order
+BODY_POINTS = (NOSE, L_EYE, R_EYE, L_EAR, R_EAR, L_SHOULDER, R_SHOULDER)
+HAND_POINTS = (L_WRIST, R_WRIST)
 
 @dataclass(frozen=True)
 class BehaviourThresholds:
@@ -115,17 +124,62 @@ def behaviour_flags(
     return Behaviour(standing, turned_back, head_height)
 
 
-def activity(prev_kpts, kpts, min_conf: float = MIN_CONF) -> float | None:
-    """Mean displacement of keypoints visible in both frames, divided by body_scale(kpts)."""
+def activity(prev_kpts, kpts, min_conf: float = MIN_CONF, points=None,
+             min_points: int = 3) -> float | None:
+    """Mean displacement of keypoints visible in both frames, divided by body_scale(kpts).
+    `points` restricts it to some keypoint indices (default: all)."""
     a = np.asarray(prev_kpts, dtype=float)
     b = np.asarray(kpts, dtype=float)
     shared = (a[:, 2] >= min_conf) & (b[:, 2] >= min_conf)
-    if shared.sum() < 3:
+    if points is not None:
+        mask = np.zeros(len(shared), dtype=bool)
+        mask[[i for i in points if i < len(shared)]] = True
+        shared &= mask
+    if shared.sum() < min_points:
         return None
     scale = body_scale(b, min_conf)
     if scale is None:
         return None
     return float(np.linalg.norm(b[shared, :2] - a[shared, :2], axis=1).mean() / scale)
+
+
+def body_activity(prev_kpts, kpts, min_conf: float = MIN_CONF) -> float | None:
+    """Head + shoulder movement (body scales): fidgeting, moving the body. Wrists excluded."""
+    return activity(prev_kpts, kpts, min_conf, points=BODY_POINTS, min_points=3)
+
+
+def hand_activity(prev_kpts, kpts, min_conf: float = MIN_CONF) -> float | None:
+    """Wrist movement (body scales): writing, typing, using the mouse. None without a wrist."""
+    return activity(prev_kpts, kpts, min_conf, points=HAND_POINTS, min_points=1)
+
+
+def keyboard_area(box, margin: float = 0.5) -> tuple[float, float, float, float]:
+    """Lower half of a laptop box, widened by `margin` x box width and extended below by
+    `margin` x box height (hands rest in front of the keyboard)."""
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    return x1 - margin * w, y1 + 0.5 * h, x2 + margin * w, y2 + margin * h
+
+
+def wrist_on_keyboard(kpts, laptop_boxes, margin: float = 0.5,
+                      min_conf: float = MIN_CONF) -> bool | None:
+    """True if a visible wrist is inside the keyboard area of one of the laptops; None if no wrist
+    (or no laptop) is visible."""
+    k = np.asarray(kpts, dtype=float)
+    wrists = [k[i, :2] for i in HAND_POINTS if i < len(k) and _vis(k, i, min_conf)]
+    boxes = list(laptop_boxes)
+    if not wrists or not boxes:
+        return None
+    for box in boxes:
+        ax1, ay1, ax2, ay2 = keyboard_area(box, margin)
+        if any(ax1 <= x <= ax2 and ay1 <= y <= ay2 for x, y in wrists):
+            return True
+    return False
+
+
+def leaning_back(head_height: float | None, threshold: float = 0.6) -> bool | None:
+    """Head upright well above the shoulders (sitting back), not hunched toward the screen."""
+    return None if head_height is None else head_height >= threshold
 
 
 def facing_target(

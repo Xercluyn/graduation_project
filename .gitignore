@@ -11,3 +11,5 @@ models/
 runs/
 *.mp4
 *.avi
+build/
+*.egg-info/

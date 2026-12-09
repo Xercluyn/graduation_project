@@ -1,18 +1,19 @@
-# AI daily class summary (planned for a late phase)
+# AI daily class summary
 
-Status: **design only, not implemented.** To be reconsidered in the last phases of the project, after the
-camera is set up and the attention/participation thresholds are tuned.
+Status: **being implemented** (`attention/classlevel/summary.py`, 2026-12-09). Everything runs on the
+classroom laptop: the template backend always works, the AI rewrite uses a local Ollama model, and no paid or
+cloud API is used. Results stay on the laptop; nothing is uploaded.
 
 ## Goal
 
 After each lesson, produce a short **Japanese** summary of that day's class (atmosphere, attention,
-participation, notable moments, per-student highlights) that the teacher can **trust**.
+participation, notable moments, group highlights) that the teacher can **trust**.
 
 ## Core principle: the AI never sees the video
 
 The summary is written from the numbers the pipeline already computes (the class / seat / behaviour CSVs),
-never from video frames. Names are never sent to any model: only seat IDs or pseudonymous student IDs.
-Names from the consent list are filled in locally afterwards.
+never from video frames. Only numbers, the lesson-event labels you typed and **group letters** (A, B, ...) are
+sent to the model: never names, seat IDs or student IDs.
 
 ## Pipeline
 
@@ -21,14 +22,15 @@ Names from the consent list are filled in locally afterwards.
    - overall attention % and participation %
    - biggest drop and biggest peak (time, size)
    - attention/participation per lesson phase (from the events file, if any)
-   - students (seat IDs) who stood out (lowest/highest participation, long absences)
+   - groups (by letter) with the highest and lowest attention
+   - change against the mean of earlier lessons (local history)
    - limitations to state (e.g. thresholds not tuned yet, low coverage)
 2. **Template summary (code, deterministic) — the trusted core.** Each finding becomes a fixed Japanese
    sentence. This version is always 100% faithful to the data and is always available.
 3. **AI rewrite (optional).** A model rewrites the template into natural Japanese. It may **not** add
    findings, causes, or advice.
 4. **Automatic checks** on the AI version. It is accepted only if:
-   - every number and seat ID exactly matches the template / fact sheet;
+   - every number and group letter exactly matches the template / fact sheet;
    - direction words (上昇 / 低下 / 増加 / 減少 …) match the sign of the underlying change;
    - no causal language (〜ので, 〜ため, なぜなら, 原因 …) and no claims outside the findings;
    - no finding is missing.
@@ -37,26 +39,26 @@ Names from the consent list are filled in locally afterwards.
    "AI-written, numbers verified" (or "template" on fallback). The summary is saved together with the fact
    sheet, the model name and the check result, so every statement can be traced.
 
-## AI backend options
+## AI backend
 
-| Option | Cost | Privacy | Quality (Japanese) | Notes |
-|---|---|---|---|---|
-| **Local model via [Ollama](https://ollama.com)** (default candidate) | Free | Nothing leaves the laptop | Good (14B) / OK (8B) | Qwen or Gemma family, ~8–14B; the laptop (32 GB RAM, Core Ultra 7 258V) runs it on CPU. ~1 min (8B) to ~2–3 min (14B) per summary. Check the newest model versions when installing. |
-| **Template only** | Free | Local | Fixed wording | Always works; automatic fallback when no model is available. |
-| **Claude API** (optional, if an API key becomes available) | Paid per use | Numbers + seat IDs sent | Best | Same fact sheet and same checks. |
-| Free cloud tiers (e.g. Gemini free tier) | Free | Free tiers may use data for training | Good | **Not recommended** for classroom data. |
+| Option | Cost | Privacy | Notes |
+|---|---|---|---|
+| **Template** (`--backend template`, default) | Free | Local | Fixed wording; always works; the automatic fallback. |
+| **Local model via [Ollama](https://ollama.com)** (`--backend local --model qwen3:8b`) | Free | Nothing leaves the laptop (`127.0.0.1:11434`) | Qwen3 8B to start; compare a 14B or a newer MoE model with the evaluation below. Called with `think: false`. Never use `-cloud` model tags (they run on Ollama's servers). |
+
+A paid API (e.g. Claude) and free cloud tiers are **not used**: the project keeps classroom data on the laptop.
 
 ## How accurate / trustworthy is it?
 
 No model is guaranteed accurate on its own. Typical failure modes, and how the design handles them:
 
-| Risk | Local model | Claude | Handled by |
-|---|---|---|---|
-| Wrong number | Sometimes | Rare | Number check → retry → template |
-| Wrong direction (rose vs fell) | Sometimes | Rare | Direction-word check |
-| Invented cause | Fairly common | Less common | Prompt ban + causal-word check |
-| Missing key finding | Sometimes | Rare | Completeness check |
-| Unnatural Japanese | 14B decent, 8B weaker | Natural | Not a correctness issue |
+| Risk | Local model | Handled by |
+|---|---|---|
+| Wrong number | Sometimes | Number check → retry → template |
+| Wrong direction (rose vs fell) | Sometimes | Direction-word check |
+| Invented cause | Fairly common | Prompt ban + causal-word check |
+| Missing key finding | Sometimes | Completeness check |
+| Unnatural Japanese | 14B decent, 8B weaker | Not a correctness issue |
 
 With the checks, a weaker model can only make the summary **less fluent** or trigger a fallback; it
 cannot pass a wrong figure or an invented cause to the teacher.
@@ -66,16 +68,17 @@ summary model. Tune thresholds on the back-cabinet self-test first.
 
 ## Evaluation (for the thesis)
 
-Generate ~20–30 synthetic lessons with known facts and compare the local 8B, local 14B and (optionally)
-Claude on:
+Generate ~20–30 synthetic lessons with known facts and compare the local models (e.g. 8B vs 14B) on:
 - first-try check pass rate, and fallback rate;
 - fact accuracy and completeness (should be 100% after checks);
 - Japanese fluency (rated by a native speaker);
 - time per summary.
 
-## Planned code (when implemented)
+## Code
 
-- `attention/classlevel/summary.py`: fact sheet, template sentences, checks, backend selection
-  (`--backend local|template|claude`, `--model`), output `<lesson>.summary.md` + `<lesson>.summary.json`.
-- `tests/classlevel/test_summary.py`: fact extraction, template wording, each check (numbers, direction,
-  causal words, completeness), fallback behaviour (with a fake model).
+- `attention/classlevel/summary.py`: fact sheet (`build_facts`), template sentences (`findings_from`),
+  checks (`check`), Ollama call (`ollama_chat`, stdlib only), retry + fallback (`summarise`);
+  `--backend template|local`, `--model`, `--tuned`; outputs `<lesson>.class.summary.md` +
+  `<lesson>.class.summary.json`.
+- `tests/classlevel/test_phases_history_summary.py`: facts, template wording, each check (numbers, direction,
+  causal words, completeness, group letters), retry and fallback with a fake model (no network).

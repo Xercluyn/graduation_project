@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "attention"
+version = "0.2.0"
+description = "Classroom attention and atmosphere analysis; Big Five (TIPI-J) grouping rules"
+readme = "README.md"
+requires-python = ">=3.10"
+# Core: none. The grouping library used by the web back end (attention.classlevel.roster, .seating,
+# .seats) needs only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# The camera pipeline on the classroom laptop (same packages as requirements.txt).
+cv = ["mediapipe", "opencv-python", "numpy", "matplotlib", "ultralytics"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["attention*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

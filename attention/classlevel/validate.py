@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .roster import Probs, Student, load_roster, student_probs
-from .seating import MIN_RULE_SIZE, RUBRIC_WEIGHTS, table_of
+from .seating import MIN_RULE_SIZE, RUBRIC_WEIGHTS, groups_seating, groups_sections, load_groups_json, table_of
 from .seats import load_names
 
 MIN_ROWS_WARN = 15
@@ -123,21 +123,28 @@ def read_seat_rows(path: Path) -> list[SeatRow]:
                 for r in csv.DictReader(fh)]
 
 
-def load_lessons(path: str | Path) -> tuple[list[Lesson], list[str]]:
+def load_lessons(path: str | Path, require_seating: bool = True) -> tuple[list[Lesson], list[str]]:
     """Lessons and the tables to analyse (treatment + control, or all tables seen)."""
     path = Path(path)
     cfg = json.loads(path.read_text(encoding="utf-8"))
     base = path.parent
+    layout = load_groups_json(base / cfg["groups"]) if cfg.get("groups") else None
+    default_seating = groups_seating(layout) if layout else {}
     lessons = []
     for i, s in enumerate(cfg.get("sessions", [])):
-        if not s.get("seating_csv"):
-            raise ValueError(f"session {i}: 'seating_csv' is required for validation")
+        if require_seating and not s.get("seating_csv") and not default_seating:
+            raise ValueError(f"session {i}: 'seating_csv' (or a top-level 'groups' file) is required "
+                             "for validation")
         seats_csv = base / s["seats_csv"]
+        seating = load_names(base / s["seating_csv"]) if s.get("seating_csv") else dict(default_seating)
         lessons.append(Lesson(i, seats_csv.stem, str(s.get("phase", "")),
-                              read_seat_rows(seats_csv), load_names(base / s["seating_csv"])))
+                              read_seat_rows(seats_csv), seating))
     if not lessons:
         raise ValueError("experiment.json has no sessions")
     tables = [str(t).upper() for t in cfg.get("treatment", []) + cfg.get("control", [])]
+    if not tables and layout:
+        secs = groups_sections(layout)
+        tables = secs["treatment"] + secs["control"]
     if not tables:
         tables = sorted({table_of(r.seat).upper() for le in lessons for r in le.rows})
     return lessons, tables
@@ -178,6 +185,25 @@ def build_rows(lessons: Sequence[Lesson], tables: Sequence[str], students: Seque
             cr = expected_credits(members)
             out.append(TableLesson(le.index, le.name, le.phase, t, len(members), cr,
                                    score_from_credits(cr), att))
+    return out
+
+
+def build_rows_from_groups(lessons: Sequence[Lesson], tables: Sequence[str], groups: dict) -> list[TableLesson]:
+    """Like build_rows, but each group's score is its `expected` score from groups.json (in %).
+
+    The layout is fixed (one-time grouping), so a group's score is the same in every lesson. Per-rule
+    credits are unknown without the roster (empty dict), so `fit_weights` cannot use these rows.
+    """
+    info = {g.upper(): v for g, v in groups["groups"].items()}
+    out = []
+    for le in lessons:
+        for t in tables:
+            g = info.get(t.upper())
+            att = table_attention(le.rows, t)
+            if g is None or att is None or not g["size"]:
+                continue
+            out.append(TableLesson(le.index, le.name, le.phase, t, int(g["size"]), {},
+                                   100.0 * float(g["expected"]), att))
     return out
 
 
@@ -305,7 +331,9 @@ def _fmt(x: float | None, spec: str) -> str:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("experiment", type=Path, help="experiment.json (same as compare.py)")
-    p.add_argument("--roster", type=Path, required=True, help="students.csv (consenting students)")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--roster", type=Path, help="students.csv (consenting students)")
+    src.add_argument("--groups", type=Path, help="groups.json from the web back end (no roster needed)")
     p.add_argument("--out-dir", type=Path, default=None, help="default: the experiment.json folder")
     p.add_argument("--perm", type=int, default=5000, help="permutations for the p-value")
     p.add_argument("--seed", type=int, default=0)
@@ -313,12 +341,18 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     try:
-        lessons, tables = load_lessons(args.experiment)
-        students = load_roster(args.roster)
+        lessons, tables = load_lessons(args.experiment, require_seating=args.roster is not None)
+        if args.roster is not None:
+            rows = build_rows(lessons, tables, load_roster(args.roster))
+        else:
+            groups = load_groups_json(args.groups)
+            known = {g.upper() for g in groups["groups"]}
+            if not any(t in known for t in tables):
+                raise ValueError("none of the experiment's tables appear in groups.json")
+            rows = build_rows_from_groups(lessons, tables, groups)
     except (ValueError, KeyError, FileNotFoundError) as exc:
         print(f"error: {exc}")
         return 1
-    rows = build_rows(lessons, tables, students)
     out_dir = args.out_dir or args.experiment.parent
     out_csv = out_dir / "validate.csv"
     write_csv(rows, out_csv)
@@ -335,7 +369,10 @@ def main(argv=None) -> int:
     elif rho is None:
         print("WARNING: correlation undefined (scores or attention do not vary).")
 
-    if args.fit:
+    if args.fit and args.groups is not None:
+        print("fit: refused - weight fitting needs per-rule credits from the roster (--roster); "
+              "groups.json only carries each group's expected score.")
+    elif args.fit:
         if n < MIN_ROWS_FIT:
             print(f"fit: refused - needs >= {MIN_ROWS_FIT} table-lessons, have {n}. With few data points a "
                   "weight search mostly fits noise; keep the research-based weights. Rotating small groups "

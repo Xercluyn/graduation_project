@@ -66,8 +66,23 @@ the same way as a fallback.
 
 Options: `--fps 2` (frames analysed per second, CPU-only), `--window 10` (seconds per row),
 `--thresholds file.json` (tuned `ClassThresholds`), `--imgsz 1280`. The output CSV has one row per window:
-`start,end,frames,mean_persons` and the four shares. The events file is plain `t_seconds,label` lines that you
-type yourself, e.g. `600,exercise start`.
+`start,end,frames,mean_persons`, the four shares, and four **sub-label** shares (below). The events file is
+plain `t_seconds,label` lines that you type yourself, e.g. `600,exercise start`.
+
+**Sub-labels** (columns `writing`, `resting` are parts of `head_down`; `laptop_active`, `laptop_passive` are
+parts of `unknown`; reading is not separated for now):
+
+| Sub-label | Rule (all thresholds in `ClassThresholds`, untuned defaults) |
+|---|---|
+| `writing` | Head down AND a **book/notebook** detected at the student (the book wins over a laptop/phone), OR, with no device, the **hand proxy**: a wrist below the shoulder line within `writing_wrist_dx`=1.0 body scales of the head. When the student is followed over time, the hand proxy also needs steady wrist motion (`writing_motion_min`=0.12 to `writing_motion_max`=0.3 body scales per sampled frame). The detector has no pen/pencil class, and pens are a few pixels wide at 5-10 m. |
+| `resting` | Head down, not writing, in an episode that holds the **sleep pose** (back view: ears at/below the shoulder line, `sleep_ear_rise`=0.0; front view: `sleep_head_height`=0.3 head sizes; body activity ≤ `sleep_max_activity`=0.1) for `sleep_pose_seconds`=30, OR lasts `rest_minutes`=7 in total. Gaps up to `rest_gap_seconds`=20 do not break an episode, and the **whole episode** is relabelled. |
+| `laptop_active` | Laptop time (UNKNOWN with a laptop): a wrist in the laptop's keyboard area (`keyboard_margin`=0.5), hand motion ≥ `laptop_hand_motion_min`=0.05 there within the last `active_window_seconds`=10, and not leaning back. |
+| `laptop_passive` | Laptop time, not active, hands away from the keyboard or still, and not leaning in (head height ≥ `lean_back_head_height`=0.6 body scales, or unknown), for `passive_minutes`=2. |
+
+The time-based rules follow each person **per seat** with `--seats`, otherwise with an in-memory tracker
+(nearest head to the previous frame); tracker ids are never written. **Screen content is never analysed:**
+`laptop_active` / `laptop_passive` mean hands-on vs hands-off, not on-task vs off-task. Games played with the
+keyboard/mouse look active, and a video watched while leaning in looks active.
 
 **Privacy rules**
 
@@ -118,8 +133,9 @@ the same keypoints (no extra model). People not matched to a seat in the section
 per-student outputs (they still count in the class-level shares).
 
 **Participation** (hand raising is not used — it is rare in this class): in a processed frame, a student
-participates when they **move little** (activity ≤ `--max-activity`, default 0.3) **and** their head faces
-**either their own laptop or the front/teacher**. The per-window `participation` is the share of *judged*
+participates when they **move little** (body activity ≤ `--max-activity`, default 0.3) **and** their head
+faces **either their own laptop or the front/teacher**, **or they are writing**. Resting and
+`laptop_passive` never count. The per-window `participation` is the share of *judged*
 frames (facing and activity both known) that meet this; it is empty when nothing could be judged.
 
 | Signal | Definition (per processed frame) |
@@ -128,7 +144,7 @@ frames (facing and activity both known) that meet this; it is empty when nothing
 | **Standing** | Head well above the seat's reference head position from the seat map (unknown without one). |
 | **Turned around** | Back view only: the face is visible toward the back camera (turned to people behind, or away from the front). |
 | **Posture** | `mean_head_height`: head height above the shoulder line, in body scales (low = slumped / leaning down). |
-| **Activity** | Mean keypoint movement between consecutive processed frames of the same seat, in body scales (fidgeting / moving); restarts after the seat was empty. On a still image, detector jitter alone gave ~0.02–0.12, so the 0.3 default sits above that noise floor. |
+| **Activity** | Mean **head + shoulder** movement between consecutive processed frames of the same seat, in body scales (fidgeting / moving); restarts after the seat was empty. Wrists are excluded so typing and writing do not count as fidgeting (`body_activity`; `hand_activity` = wrist movement, both in the behaviour CSV). On a still image, detector jitter alone gave ~0.02–0.12, so the 0.3 default sits above that noise floor. |
 
 ```powershell
 .\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --seats runs/seats.json --view back
@@ -144,8 +160,65 @@ on a second axis with the `--max-activity` threshold drawn). `--debug-video` (ow
 **Limits:** all thresholds are untuned defaults until checked on the self-test. Students sit facing each other
 across the tables, so **talking to the person opposite cannot be reliably told apart from looking at one's own
 laptop screen** in profile; with a laptop detected both count as `laptop`. The laptop must be **detected near
-the student**, or looking at it counts as `other`. **Head down without a device counts as not participating**,
-so writing on paper is a known limitation.
+the student**, or looking at it counts as `other`. Head down without a device counts as participating only
+when it is recognised as **writing** (book/notebook, or the hand on the desk under the head).
+
+**Per group:** with `--seats` the runner also writes `<out>.groups.csv`, one row per group (seat letter: A1,
+A2 → A) and window: `start,end,group,frames,present,attentive,head_down,writing,resting,unknown,
+laptop_active,laptop_passive,attentive_of_judged,participation` (`present` = occupied member-frames, shares
+among them).
+
+## Lesson phases, history and the daily summary
+
+Everything here runs on the laptop from the CSVs above; nothing is uploaded.
+
+**Per-phase report.** With an events file, the report also splits the lesson into phases: each event starts a
+phase that lasts until the next one, and the time before the first event is the phase `start`. It prints a
+table and writes `<lesson>.class.phases.csv` (duration-weighted shares, sub-labels and, with
+`--behaviour-csv`, participation per phase).
+
+```powershell
+.\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --events lesson.class.events.csv
+```
+
+**Local history.** `run` adds every lesson to `runs/history/history.csv` (one row per lesson: date, ISO week,
+coverage, overall shares, participation, attentive share per phase, seating `layout_id` from `--groups`, a
+hash of the `--thresholds` file). Running the same lesson again replaces its row. Skip it with
+`--no-history`; add or redo a lesson by hand with `history add`. `history trend` plots the shares per lesson
+and per week, with a marker where the layout or the thresholds changed (retuned thresholds shift the
+numbers, so a jump at that marker is not a change in the class).
+
+```powershell
+.\.venv\Scripts\python -m attention.classlevel.history add lesson.class.csv --date 2026-12-14 --groups groups.json
+.\.venv\Scripts\python -m attention.classlevel.history trend
+```
+
+**Daily summary (Japanese).** `summary` builds a fact sheet from the lesson's CSVs (sibling `.groups.csv`,
+`.behaviour.csv`, `.events.csv` and the history are picked up automatically), turns it into fixed Japanese
+sentences (the template, always faithful), and optionally lets a **local** model rewrite them. The rewrite is
+accepted only if every number and group letter comes from the template, rise/fall words match each change,
+it has no causal wording (ので, ため, 原因, 影響, ...) and no finding is missing; otherwise the model gets one
+retry with the reasons, then the template is used. Output: `<lesson>.class.summary.md` (labelled
+"AI-written, numbers verified" or "template", followed by a numbers table) and `<lesson>.class.summary.json`
+(facts, checks, model). Only numbers, your event labels and group letters reach the model; no names or IDs.
+Pass `--tuned` once the thresholds are tuned (otherwise the summary says they are untuned defaults).
+
+```powershell
+.\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv                       # template only
+.\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv --backend local --model qwen3:8b
+```
+
+**Ollama setup (free, offline after the download):**
+
+```powershell
+winget install Ollama.Ollama
+ollama pull qwen3:8b
+ollama run qwen3:8b "こんにちは"   # quick test; then check where it runs:
+ollama ps                          # PROCESSOR column: GPU (Intel Arc via Vulkan) or CPU
+```
+
+Use only local model tags: tags ending in `-cloud` run on Ollama's servers. The server listens on
+`127.0.0.1:11434` only. Design and evaluation plan: [docs/ai-daily-summary.md](docs/ai-daily-summary.md).
 
 ## Seating experiment (Big Five / TIPI-J)
 
@@ -289,7 +362,10 @@ of yourself first. Do it alone, in the empty classroom:
    front rows still have enough pixels.
    **Quick back-view check (5 min):** sit in a middle seat and a front seat; in each, spend ~10 s each on:
    looking at the board/teacher, looking at the laptop, head down, using the phone, **standing up, turning
-   around** toward the back, and **sitting still vs fidgeting** (for the activity threshold). Note the order, then run
+   around** toward the back, and **sitting still vs fidgeting** (for the activity threshold). For the
+   sub-labels add: **writing on paper** (10 s, notebook on the desk), **head on the arms** (60 s, the sleep
+   pose), **typing** on the laptop (20 s), and **hands off the keyboard, leaning back, watching the screen**
+   (2+ min, for `laptop_passive`). Note the order, then run
    `.\.venv\Scripts\python -m attention.sideview.demo <video>` to see the keypoints.
 2. Sit at a seat, and run one session per seat (2–3 seats: near, middle, far/back):
 
@@ -328,10 +404,14 @@ of yourself first. Do it alone, in the empty classroom:
   front or back camera view
 - `attention/classlevel/behaviour.py`: per-person behaviour flags (standing, turned around, head
   height), facing target (front / laptop / other) and activity from keypoints
-- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares (class, per seat, per-seat
-  behaviour), CSV read/write
+- `attention/classlevel/episodes.py`: time-based sub-labels per person (writing motion check, resting,
+  laptop active/passive)
+- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares (class, per seat, per group,
+  per-seat behaviour), CSV read/write
 - `attention/classlevel/run.py`: class-level runner (video file, webcam or `rtsp://` stream)
-- `attention/classlevel/report.py`: class-level plot with lesson events; per-student heatmap and table
+- `attention/classlevel/report.py`: class-level plot with lesson events, per-phase table; per-student heatmap and table
+- `attention/classlevel/history.py`: local lesson history (one row per lesson) and trend plot
+- `attention/classlevel/summary.py`: fact sheet, Japanese template, local Ollama rewrite with checks and fallback
 - `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
 - `attention/classlevel/seatmap.py`: click tool to make the seat map (`--auto` pre-fill)
 - `attention/classlevel/roster.py`, `seating.py`: consenting TIPI-J (Big Five) roster and trait-balanced / random seating
@@ -352,5 +432,6 @@ of yourself first. Do it alone, in the empty classroom:
    `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.
 6. **Seating experiment**: Big Five (TIPI-J, self-reported) seat change in treatment tables vs random in control
    tables, measured before/after with `attention.classlevel.compare` (needs the teacher's OK).
-7. **Later phase - AI daily summary** (design only): a trustworthy Japanese summary of each lesson from the
-   computed numbers (never the video), checked automatically. See `docs/ai-daily-summary.md`.
+7. **AI daily summary** (implemented, local only): a trustworthy Japanese summary of each lesson from the
+   computed numbers (never the video), checked automatically, with a template fallback. See
+   `docs/ai-daily-summary.md`; the model comparison for the thesis is still to do.

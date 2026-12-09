@@ -12,6 +12,16 @@ experiment.json (paths relative to the JSON file):
 `seat_id,student_id` file (pseudonymous ids, consenting students only). A seat's table is the
 leading letters of its id (A12 -> A).
 
+With the one-time layout from the web back end (docs/architecture.md), give the layout file instead:
+
+    {"groups": "groups.json",
+     "sessions": [{"seats_csv": "l1.seats.csv", "phase": "before"}, ...]}
+
+Treatment/control then come from each group's `section`, and every session's seating from the groups'
+`members` (a session's own `seating_csv` still wins). Before the seat change the students sat elsewhere,
+so give `seating_csv` for "before" sessions if per-student results are wanted. Without any seating the
+per-student output is skipped; the group comparison (the main result) does not need it.
+
 Metrics (weighted by the frames in which the seat was occupied):
   attentive, head_down, distracted  share of occupied time
   attentive_of_judged               attentive / (1 - unknown): attention among the moments the
@@ -37,6 +47,7 @@ from typing import Iterable, Sequence
 
 from ..classifier import State
 from .aggregate import SeatWindowRow, read_seat_csv
+from .seating import groups_seating, groups_sections, load_groups_json
 from .seats import load_names
 
 PHASES = ("before", "after")
@@ -127,6 +138,15 @@ def load_experiment(path: str | Path) -> Experiment:
     base = path.parent
     treatment = [str(t).upper() for t in cfg.get("treatment", [])]
     control = [str(t).upper() for t in cfg.get("control", [])]
+    default_seating: dict[str, str] = {}
+    if cfg.get("groups"):
+        layout = load_groups_json(base / cfg["groups"])
+        secs = groups_sections(layout)
+        if (treatment or control) and (sorted(treatment) != sorted(secs["treatment"])
+                                       or sorted(control) != sorted(secs["control"])):
+            raise ValueError("experiment.json: 'treatment'/'control' lists disagree with the groups file")
+        treatment, control = secs["treatment"], secs["control"]
+        default_seating = groups_seating(layout)
     if not treatment or not control:
         raise ValueError("experiment.json needs non-empty 'treatment' and 'control' table lists")
     if set(treatment) & set(control):
@@ -137,7 +157,7 @@ def load_experiment(path: str | Path) -> Experiment:
         if phase not in PHASES:
             raise ValueError(f"session {i}: phase must be 'before' or 'after', got {phase!r}")
         seats_csv = base / s["seats_csv"]
-        seating = load_names(base / s["seating_csv"]) if s.get("seating_csv") else {}
+        seating = load_names(base / s["seating_csv"]) if s.get("seating_csv") else dict(default_seating)
         sessions.append(Session(seats_csv.stem, phase, read_seat_csv(seats_csv), seating))
     if not sessions:
         raise ValueError("experiment.json has no sessions")
@@ -315,8 +335,10 @@ def main(argv=None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     group_rows = write_groups_csv(exp, out_dir / "compare_groups.csv", args.boot, args.seed)
-    students = student_results(exp)
-    write_students_csv(students, out_dir / "compare_students.csv")
+    has_seating = any(s.seating for s in exp.sessions)
+    students = student_results(exp) if has_seating else []
+    if has_seating:
+        write_students_csv(students, out_dir / "compare_students.csv")
 
     cells = session_values(exp)
     effect = did(cells)
@@ -336,14 +358,17 @@ def main(argv=None) -> int:
     else:
         print(f"Difference-in-differences (attentive_of_judged): {effect:+.1%}"
               + (f"  95% CI [{ci[0]:+.1%}, {ci[1]:+.1%}]" if ci else ""))
-    paired = [s for s in students if s.diff is not None]
-    print(f"Students: {len(students)} total, {len(paired)} present in both phases, "
-          f"{len(students) - len(paired)} dropped from the paired comparison")
+    if has_seating:
+        paired = [s for s in students if s.diff is not None]
+        print(f"Students: {len(students)} total, {len(paired)} present in both phases, "
+              f"{len(students) - len(paired)} dropped from the paired comparison")
+    else:
+        print("Students: no seating given; per-student comparison skipped (group results only)")
     if any(len(v) < 2 for v in cells.values()):
         print("CAUTION: fewer than 2 sessions in some group/phase cell; the CI is not meaningful. "
               "Record at least 2-3 lessons before and after the seat change.")
-    print(f"Saved {out_dir / 'compare_groups.csv'}, {out_dir / 'compare_students.csv'}, "
-          f"{out_dir / 'compare.png'}")
+    saved = [out_dir / "compare_groups.csv"] + ([out_dir / "compare_students.csv"] if has_seating else [])
+    print(f"Saved {', '.join(str(x) for x in saved + [out_dir / 'compare.png'])}")
     return 0
 
 

@@ -104,7 +104,9 @@ def test_csv_roundtrip_with_none(tmp_path):
     assert back[0].facing_laptop_share == pytest.approx(0.5)
     assert back[0].activity == pytest.approx(0.031)
     assert back[1].participation is None and back[1].activity is None
-    assert "hand" not in path.read_text(encoding="utf-8")
+    header = path.read_text(encoding="utf-8").splitlines()[0]
+    assert "raise" not in header  # hand raising was dropped
+    assert back[0].body_activity == pytest.approx(0.031)  # body activity defaults to activity
 
 
 # ---------- runner helpers ----------

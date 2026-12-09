@@ -3,6 +3,9 @@
     python -m attention.classlevel.report runs/lesson.class.csv [--events events.csv] [--out plot.png]
 
 Events CSV: one `t_seconds,label` per line (optional header), e.g. `600,exercise start`.
+With events, the lesson is also split into phases (each event starts a phase until the next one; the
+time before the first event is the phase "start"): a per-phase table is printed and written to
+`<lesson>.class.phases.csv` (duration-weighted shares, sub-labels, participation with --behaviour-csv).
 
 Per student (by seat; requires the students' consent):
 
@@ -23,8 +26,13 @@ adds participation %, facing front %, facing laptop %, standing %, turned-around
 activity to the per-student table, and writes `<out>.behaviour.png` (class participation % per
 window, mean activity on a second axis with the `--max-activity` threshold drawn).
 
-Participation = low movement (activity <= max_activity) AND head facing either the own laptop or
-the front/teacher, as a share of the frames where both could be judged.
+Participation = low body movement (activity <= max_activity) AND head facing either the own laptop
+or the front/teacher, or writing (resting and passive laptop use never count), as a share of the
+frames where both could be judged.
+
+Sub-labels (CSVs from 2026-12-09 on): head_down is split into writing / resting / other head-down
+and unknown into laptop_active / laptop_passive / other unknown, in the plot, the printed shares and
+the per-student table. Older CSVs without these columns are plotted as before.
 """
 
 from __future__ import annotations
@@ -46,6 +54,10 @@ from .aggregate import (  # noqa: E402
     LABELS, BehaviourWindowRow, SeatWindowRow, WindowRow, read_behaviour_csv, read_csv,
     read_seat_csv,
 )
+from .episodes import PARENT, SUBS  # noqa: E402
+
+SUB_COLORS = {"writing": "#0d47a1", "resting": "#7e57c2",
+              "laptop_active": "#8d6e00", "laptop_passive": "#e0a96d"}
 from .seats import load_names  # noqa: E402
 
 
@@ -78,15 +90,139 @@ def overall_share(rows: list[WindowRow], state: State = State.ATTENTIVE) -> floa
     return float((weights * shares).sum() / weights.sum())
 
 
+def has_subs(rows) -> bool:
+    """True if the rows carry sub-label shares (CSV written with the sub-label columns)."""
+    return any(r.subs.get(x) is not None for r in rows for x in SUBS)
+
+
+def overall_sub(rows: list[WindowRow], name: str) -> float | None:
+    """Duration-weighted mean share of a sub-label; None if the CSV has no such column."""
+    if not has_subs(rows):
+        return None
+    weights = np.array([max(r.end - r.start, 0.0) for r in rows])
+    shares = np.array([r.subs.get(name) or 0.0 for r in rows])
+    if weights.sum() <= 0:
+        return float(shares.mean()) if len(shares) else 0.0
+    return float((weights * shares).sum() / weights.sum())
+
+
+def stack_series(rows) -> list[tuple[str, np.ndarray, str]]:
+    """(label, % per window, colour) for the stacked plot; parents split into their sub-labels."""
+    series = []
+    split = has_subs(rows)
+    for s in LABELS:
+        total = 100 * np.array([r.shares.get(s, 0.0) for r in rows])
+        kids = [x for x in SUBS if PARENT[x] == s] if split else []
+        rest = total.copy()
+        for x in kids:
+            v = 100 * np.array([r.subs.get(x) or 0.0 for r in rows])
+            series.append((x, v, SUB_COLORS[x]))
+            rest = rest - v
+        name = s.value if not kids else f"{s.value} (other)"
+        series.append((name, np.clip(rest, 0, None), COLORS[s]))
+    return series
+
+
+PHASE_FIELDS = ("phase", "start", "end", "duration", "attentive", "head_down", "distracted", "unknown",
+                *SUBS, "participation")
+START_PHASE = "start"
+
+
+def phase_bounds(rows, events: list[tuple[float, str]]) -> list[tuple[str, float, float]]:
+    """(label, start, end) per lesson phase. Each event starts a phase that lasts until the next
+    event; time before the first event is the phase "start"; the last phase ends with the data."""
+    if not rows:
+        return []
+    t0 = min(r.start for r in rows)
+    t1 = max(r.end for r in rows)
+    marks = sorted((t, label or f"event@{t:g}s") for t, label in events if t < t1)
+    starts: list[tuple[float, str]] = []
+    if not marks or marks[0][0] > t0:
+        starts.append((t0, START_PHASE))
+    starts += [(max(t, t0), label) for t, label in marks]
+    out = []
+    for i, (t, label) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else t1
+        if end > t:
+            out.append((label, t, end))
+    return out
+
+
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def phase_summary(rows: list[WindowRow], events: list[tuple[float, str]],
+                  behaviour_rows: list[BehaviourWindowRow] | None = None) -> list[dict]:
+    """Per lesson phase: shares weighted by how long each window overlaps the phase.
+
+    Sub-label shares are None when the CSV has no sub-label columns; participation is None
+    without behaviour rows or when nothing in the phase could be judged."""
+    split = has_subs(rows)
+    if behaviour_rows:
+        b_starts, b_part, _, b_width = class_behaviour(behaviour_rows)
+    out = []
+    for label, p0, p1 in phase_bounds(rows, events):
+        w_sum = 0.0
+        acc = {s.value: 0.0 for s in LABELS}
+        sub_acc = {x: 0.0 for x in SUBS}
+        for r in rows:
+            w = _overlap(r.start, r.end, p0, p1)
+            if w <= 0:
+                continue
+            w_sum += w
+            for s in LABELS:
+                acc[s.value] += w * r.shares.get(s, 0.0)
+            for x in SUBS:
+                sub_acc[x] += w * (r.subs.get(x) or 0.0)
+        part = None
+        if behaviour_rows:
+            pw = ps = 0.0
+            for t, v in zip(b_starts, b_part):
+                w = _overlap(float(t), float(t) + b_width, p0, p1)
+                if w > 0 and v == v:  # skip NaN (nothing judged)
+                    pw += w
+                    ps += w * float(v) / 100
+            part = ps / pw if pw else None
+        row = {"phase": label, "start": p0, "end": p1, "duration": p1 - p0}
+        row.update({k: (v / w_sum if w_sum else 0.0) for k, v in acc.items()})
+        row.update({x: ((v / w_sum if w_sum else 0.0) if split else None) for x, v in sub_acc.items()})
+        row["participation"] = part
+        out.append(row)
+    return out
+
+
+def write_phases_csv(phases: list[dict], path: str | Path) -> None:
+    with Path(path).open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(PHASE_FIELDS)
+        for p in phases:
+            w.writerow([p["phase"], f"{p['start']:g}", f"{p['end']:g}", f"{p['duration']:g}",
+                        *("" if p[k] is None else f"{p[k]:.4f}" for k in PHASE_FIELDS[4:])])
+
+
+def print_phase_table(phases: list[dict]) -> None:
+    cols = ["attentive", "head_down", "unknown"]
+    if phases and phases[0].get("writing") is not None:
+        cols += list(SUBS)
+    if any(p["participation"] is not None for p in phases):
+        cols.append("participation")
+    print("Per lesson phase (duration-weighted):")
+    print(f"  {'phase':<24}{'from':>8}{'to':>8}" + "".join(f"{c:>15}" for c in cols))
+    for p in phases:
+        cells = "".join(f"{'n/a':>15}" if p[c] is None else f"{p[c]:>15.0%}" for c in cols)
+        print(f"  {p['phase'][:23]:<24}{p['start']:>7.0f}s{p['end']:>7.0f}s{cells}")
+
+
 def plot(rows: list[WindowRow], out: Path, title: str,
          events: list[tuple[float, str]] = ()) -> None:
     mids = np.array([(r.start + r.end) / 2 for r in rows])
-    stacks = [100 * np.array([r.shares.get(s, 0.0) for r in rows]) for s in LABELS]
+    series = stack_series(rows)
     fig, ax = plt.subplots(figsize=(12, 4.5))
-    ax.stackplot(mids, stacks, colors=[COLORS[s] for s in LABELS],
-                 labels=[s.value for s in LABELS], alpha=0.55)
-    ax.plot(mids, stacks[LABELS.index(State.ATTENTIVE)], color="#1b5e20", linewidth=2.5,
-            label="facing front")
+    ax.stackplot(mids, [v for _, v, _ in series], colors=[c for _, _, c in series],
+                 labels=[n for n, _, _ in series], alpha=0.55)
+    ax.plot(mids, 100 * np.array([r.shares.get(State.ATTENTIVE, 0.0) for r in rows]),
+            color="#1b5e20", linewidth=2.5, label="facing front")
     for t, label in events:
         ax.axvline(t, color="#333333", linestyle="--", linewidth=1)
         ax.text(t, 102, label, rotation=90, va="bottom", ha="right", fontsize=8)
@@ -95,7 +231,7 @@ def plot(rows: list[WindowRow], out: Path, title: str,
     ax.set_xlabel("Time (s)")
     ax.set_title(title, pad=40 if events else 6)
     ax.grid(alpha=0.3)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=len(LABELS) + 1,
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=min(len(series) + 1, 5),
               frameon=False, fontsize=8)
     fig.tight_layout()
     fig.savefig(out, dpi=120)
@@ -107,11 +243,16 @@ def seat_summary(rows: list[SeatWindowRow]) -> dict[str, dict[str, float]]:
     (UNKNOWN excluded from the denominator) and present share. Seats keep first-seen order."""
     acc: dict[str, dict[str, float]] = {}
     for r in rows:
-        a = acc.setdefault(r.seat, {"frames": 0.0, "present": 0.0, **{s.value: 0.0 for s in LABELS}})
+        a = acc.setdefault(r.seat, {"frames": 0.0, "present": 0.0, "sub_present": 0.0,
+                                    **{s.value: 0.0 for s in LABELS}, **{x: 0.0 for x in SUBS}})
         a["frames"] += r.frames
         a["present"] += r.present
         for s in LABELS:
             a[s.value] += r.shares[s] * r.present
+        if any(r.subs.get(x) is not None for x in SUBS):
+            a["sub_present"] += r.present
+            for x in SUBS:
+                a[x] += (r.subs.get(x) or 0.0) * r.present
     out = {}
     for seat, a in acc.items():
         pres = a["present"]
@@ -120,6 +261,7 @@ def seat_summary(rows: list[SeatWindowRow]) -> dict[str, dict[str, float]]:
             **{s.value: (a[s.value] / pres if pres else 0.0) for s in LABELS},
             "attentive_of_judged": a[State.ATTENTIVE.value] / judged if judged else float("nan"),
             "present": pres / a["frames"] if a["frames"] else 0.0,
+            **{x: (a[x] / a["sub_present"] if a["sub_present"] else float("nan")) for x in SUBS},
         }
     return out
 
@@ -244,6 +386,8 @@ def plot_seats(rows: list[SeatWindowRow], out: Path, title: str, names: dict[str
 def print_seat_table(summary: dict[str, dict[str, float]], names: dict[str, str],
                      behaviour: dict[str, dict[str, float]] | None = None) -> None:
     cols = ("attentive", "attentive_of_judged", "head_down", "distracted", "unknown", "present")
+    if any(v.get(x, float("nan")) == v.get(x, float("nan")) for v in summary.values() for x in SUBS):
+        cols = cols + SUBS
     bcols = (("participation", "facing_front", "facing_laptop", "standing", "turned", "activity")
              if behaviour else ())
     print(f"  {'student':<28}" + "".join(f"{c:>21}" for c in cols)
@@ -287,6 +431,10 @@ def main(argv=None) -> int:
     plot(rows, out, f"{args.csv.name} - facing front {front:.0%} (duration-weighted)", events)
     for s in LABELS:
         print(f"  {s.value:<12} {overall_share(rows, s):6.1%}")
+        for x in SUBS:
+            v = overall_sub(rows, x)
+            if PARENT[x] == s and v is not None:
+                print(f"    {x:<14} {v:6.1%}")
     print(f"Saved plot to {out}")
 
     behaviour_rows = read_behaviour_csv(args.behaviour_csv) if args.behaviour_csv else []
@@ -303,6 +451,13 @@ def main(argv=None) -> int:
             print(f"Saved behaviour plot to {behaviour_png}")
         else:
             print("Behaviour CSV has no rows.")
+
+    if events:
+        phases = phase_summary(rows, events, behaviour_rows or None)
+        phases_out = args.csv.with_suffix(".phases.csv")
+        write_phases_csv(phases, phases_out)
+        print_phase_table(phases)
+        print(f"Saved per-phase table to {phases_out}")
 
     if args.seats_csv:
         seat_rows = read_seat_csv(args.seats_csv)

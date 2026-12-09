@@ -15,8 +15,15 @@ activity) to
 `<out>.behaviour.csv`. People not matched to a seat are left out of per-student outputs (they
 still count in the class-level shares). Per-student analysis requires informed consent.
 
-Participation = low movement (activity <= --max-activity) AND head facing either the own
-laptop or the front/teacher.
+Participation = low body movement (head + shoulders, <= --max-activity) AND head facing either
+the own laptop or the front/teacher, or writing; resting and passive laptop use never count.
+
+Sub-labels (2026-12-09): head down is split into writing (book/notebook, or the hand on the desk
+under the head) and resting (sleep pose held, or long head-down); laptop time (UNKNOWN with a
+laptop) into laptop_active / laptop_passive from the hands. They are decided after the run over
+each person's frames: per seat with `--seats`, otherwise per in-memory tracker id (nearest head
+from the previous frame, `HeadTracker`). Tracker ids are only kept in memory and never written. Class / seat CSVs get the columns writing, resting,
+laptop_active, laptop_passive; with `--seats` also `<out>.groups.csv` (per group = seat letter).
 
 `--view back` switches the attention rule for a camera at the back of the room (facing the front
 = back of the head toward the camera). Default thresholds are untuned.
@@ -26,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+from collections import defaultdict
 import shutil
 import sys
 import time
@@ -37,10 +45,12 @@ import cv2
 from ..classifier import State
 from ..live import FrameSource, is_stream_url
 from .aggregate import (
-    LABELS, FrameCounts, SeatBehaviourObs, aggregate_behaviour_windows, aggregate_seat_windows,
-    aggregate_windows, frame_counts, write_behaviour_csv, write_csv, write_seat_csv,
+    LABELS, FrameCounts, SeatBehaviourObs, aggregate_behaviour_windows, aggregate_group_windows,
+    aggregate_seat_windows, aggregate_windows, frame_counts, write_behaviour_csv, write_csv,
+    write_group_csv, write_seat_csv,
 )
-from .label import ClassThresholds, label_person
+from .episodes import SUBS, PersonFrame, assign_subs, frame_sub
+from .label import ClassThresholds, frame_detail, label_person  # noqa: F401 (label_person re-exported)
 from .report import load_events
 from .seats import SeatMap, assign_seats
 
@@ -71,6 +81,8 @@ def default_out(source: str) -> Path:
 def format_shares(counts: FrameCounts) -> str:
     total = max(counts.persons, 1)
     parts = [f"{s.value} {counts.counts.get(s, 0) / total:4.0%}" for s in LABELS]
+    if counts.subs.get("writing"):
+        parts.append(f"writing {counts.subs['writing'] / total:4.0%}")
     return f"t={counts.t:7.1f}s persons={counts.persons:2d}  " + "  ".join(parts)
 
 
@@ -98,6 +110,7 @@ def seat_behaviour(
     object_labels: list | None = None,
     facing_fn=None,
     head_fn=None,
+    hand_activity_fn=None,
 ) -> tuple[dict[str, SeatBehaviourObs], dict]:
     """Behaviour per occupied seat in one processed frame.
 
@@ -109,7 +122,8 @@ def seat_behaviour(
     from . import behaviour
 
     flags_fn = flags_fn or behaviour.behaviour_flags
-    activity_fn = activity_fn or behaviour.activity
+    activity_fn = activity_fn or behaviour.body_activity
+    hand_fn = hand_activity_fn or behaviour.hand_activity
     facing_fn = facing_fn or behaviour.facing_target
     head_fn = head_fn or behaviour.head_point
     seat_xy = {s.id: (s.x, s.y) for s in seat_map.seats}
@@ -119,21 +133,96 @@ def seat_behaviour(
         kp = keypoints[i]
         b = flags_fn(kp, seat_xy.get(sid), view=view)
         act = activity_fn(prev[sid], kp) if sid in prev else None
+        hand = hand_fn(prev[sid], kp) if sid in prev else None
         state = labels[i] if labels is not None else State.UNKNOWN
         objs = object_labels[i] if object_labels is not None else []
         facing = facing_fn(state, objs, b, head_fn(kp) is not None)
         obs[sid] = SeatBehaviourObs(
             facing, None if b.standing is None else bool(b.standing),
-            bool(b.turned_back), b.head_height, act)
+            bool(b.turned_back), b.head_height, act, hand)
         new_prev[sid] = kp
     return obs, new_prev
+
+
+class HeadTracker:
+    """Minimal in-memory tracker: greedy nearest-head matching to the previous processed frame
+    (within `max_dist` x the person's box width). Ids are never written. Used only when there is no
+    seat map, so the time-based sub-labels can follow a person. No extra dependency (ByteTrack
+    needs the `lap` package, which is not installed)."""
+
+    def __init__(self, max_dist: float = 0.75, max_missing: float = 20.0):
+        self.max_dist = max_dist
+        self.max_missing = max_missing  # seconds an id is kept without a match
+        self.tracks: dict[int, tuple[float, float, float]] = {}  # id -> (x, y, last t)
+        self._next = 0
+
+    def update(self, t: float, heads, widths) -> dict[int, int]:
+        self.tracks = {k: v for k, v in self.tracks.items() if t - v[2] <= self.max_missing}
+        pairs = sorted(
+            (((hx - x) ** 2 + (hy - y) ** 2) ** 0.5, i, k)
+            for i, ((hx, hy), w) in enumerate(zip(heads, widths))
+            for k, (x, y, _) in self.tracks.items()
+            if ((hx - x) ** 2 + (hy - y) ** 2) ** 0.5 <= self.max_dist * max(w, 1.0))
+        out: dict[int, int] = {}
+        used: set[int] = set()
+        for _, i, k in pairs:
+            if i in out or k in used:
+                continue
+            out[i] = k
+            used.add(k)
+        for i in range(len(heads)):
+            if i not in out:
+                out[i] = self._next
+                self._next += 1
+        for i, k in out.items():
+            self.tracks[k] = (heads[i][0], heads[i][1], t)
+        return out
+
+
+def person_frame(t: float, kp, detail, objects, prev_kp, view: str, thresholds: ClassThresholds,
+                 seat_head_xy=None) -> PersonFrame:
+    """Inputs of the time-based sub-labels for one person in one processed frame."""
+    from . import behaviour
+
+    b = behaviour.behaviour_flags(kp, seat_head_xy, view=view)
+    laptops = [o.box for o in objects if o.label == "laptop"]
+    return PersonFrame(
+        t=float(t),
+        state=detail.state,
+        book=detail.book,
+        hand_writing=detail.hand_writing,
+        sleep_pose=detail.sleep_pose,
+        laptop=detail.laptop,
+        body_activity=behaviour.body_activity(prev_kp, kp) if prev_kp is not None else None,
+        hand_activity=behaviour.hand_activity(prev_kp, kp) if prev_kp is not None else None,
+        wrist_on_keyboard=behaviour.wrist_on_keyboard(kp, laptops, thresholds.keyboard_margin),
+        leaning_back=behaviour.leaning_back(b.head_height, thresholds.lean_back_head_height),
+    )
+
+
+def resolve_subs(records, thresholds: ClassThresholds) -> list[list[str]]:
+    """records: per processed frame, a list of (key, PersonFrame); key = seat id or tracker id, or
+    None for an untracked person. Returns the sub-label per frame and person: time-based rules
+    per key (`episodes.assign_subs`), frame-only rules for untracked persons."""
+    out = [[frame_sub(pf) for _, pf in persons] for persons in records]
+    by_key: dict = defaultdict(list)
+    for fi, persons in enumerate(records):
+        for pi, (key, pf) in enumerate(persons):
+            if key is not None:
+                by_key[key].append((fi, pi, pf))
+    for items in by_key.values():
+        subs = assign_subs([pf for _, _, pf in items], thresholds)
+        for (fi, pi, _), sub in zip(items, subs):
+            out[fi][pi] = sub
+    return out
 
 
 def behaviour_marks(o: SeatBehaviourObs) -> str:
     """Debug-overlay letters: F = facing front, L = facing own laptop, S = standing,
     T = turned around."""
     facing = {"front": "F", "laptop": "L"}.get(getattr(o.facing, "value", o.facing), "")
-    return facing + "".join(c for c, on in (("S", o.standing), ("T", o.turned_back)) if on)
+    sub = {"writing": "W"}.get(getattr(o, "sub", ""), "")
+    return facing + sub + "".join(c for c, on in (("S", o.standing), ("T", o.turned_back)) if on)
 
 
 def resolve_thresholds(path: Path | None, view: str | None) -> ClassThresholds:
@@ -187,9 +276,13 @@ def run(args) -> int:
 
     seat_base = SeatMap.load(args.seats) if args.seats else None
     seat_map: SeatMap | None = None
-    seat_obs: list[tuple[float, dict[str, State]]] = []
+    tracker = HeadTracker() if seat_base is None else None  # in-memory ids, never written
+    times: list[float] = []
+    records: list[list[tuple[object, PersonFrame]]] = []  # per frame: (seat or tracker id, frame)
+    seat_assign: list[dict[int, str]] = []
     behaviour_obs: list[tuple[float, dict[str, SeatBehaviourObs]]] = []
-    prev_kpts: dict = {}
+    prev_kpts: dict = {}  # seat_behaviour's, keyed by seat
+    prev_person: dict = {}  # person_frame's, keyed by seat or tracker id
     frames: list[FrameCounts] = []
     writer = None
     next_t: float | None = None
@@ -205,22 +298,42 @@ def run(args) -> int:
             if not due:
                 continue
             det = detector.detect(frame, track=False)
-            object_labels = [[o.label for o in det.assignments.get(i, [])]
-                             for i in range(len(det.persons))]
-            labels = [label_person(p.keypoints, object_labels[i], thresholds)
-                      for i, p in enumerate(det.persons)]
-            counts = frame_counts(t, labels)
+            objects = [det.assignments.get(i, []) for i in range(len(det.persons))]
+            object_labels = [[o.label for o in objs] for objs in objects]
+            details = [frame_detail(p.keypoints, object_labels[i], thresholds)
+                       for i, p in enumerate(det.persons)]
+            labels = [d.state for d in details]
             marks: dict[int, str] = {}
+            assignment: dict[int, str] = {}
+            seat_xy: dict[str, tuple[float, float]] = {}
             if seat_base is not None:
                 if seat_map is None:
                     seat_map = seat_base.scaled((frame.shape[1], frame.shape[0]))
                 assignment = assign_seats([p.head_point() for p in det.persons], seat_map)
-                seat_obs.append((t, labels_by_seat(assignment, labels)))
+                seat_xy = {s.id: (s.x, s.y) for s in seat_map.seats}
                 b_obs, prev_kpts = seat_behaviour(
                     assignment, [p.keypoints for p in det.persons], seat_map, view, prev_kpts,
                     labels=labels, object_labels=object_labels)
                 behaviour_obs.append((t, b_obs))
                 marks = {i: behaviour_marks(b_obs[sid]) for i, sid in assignment.items()}
+                keys = dict(assignment)
+            else:
+                keys = tracker.update(t, [p.head_point() for p in det.persons],
+                                      [p.box[2] - p.box[0] for p in det.persons])
+            persons, new_prev = [], {}
+            for i, p in enumerate(det.persons):
+                key = keys.get(i)
+                pf = person_frame(t, p.keypoints, details[i], objects[i],
+                                  prev_person.get(key) if key is not None else None, view,
+                                  thresholds, seat_xy.get(key) if seat_base is not None else None)
+                persons.append((key, pf))
+                if key is not None:
+                    new_prev[key] = p.keypoints
+            prev_person = new_prev
+            times.append(t)
+            records.append(persons)
+            seat_assign.append(assignment)
+            counts = frame_counts(t, labels, [frame_sub(pf) for _, pf in persons])
             frames.append(counts)
             if len(frames) % max(1, round(args.fps * args.window)) == 0:
                 print(format_shares(counts))
@@ -241,6 +354,16 @@ def run(args) -> int:
     if not frames:
         print("No frames processed; nothing written.")
         return 1
+    # time-based sub-labels (writing motion, resting, laptop active/passive), then recount
+    subs = resolve_subs(records, thresholds)
+    frames = [frame_counts(t, [pf.state for _, pf in persons], fsubs)
+              for t, persons, fsubs in zip(times, records, subs)]
+    seat_obs = [(t, {sid: (persons[i][1].state, fsubs[i]) for i, sid in assignment.items()})
+                for t, persons, fsubs, assignment in zip(times, records, subs, seat_assign)]
+    if behaviour_obs:
+        behaviour_obs = [
+            (t, {sid: dataclasses.replace(b_obs[sid], sub=fsubs[i]) for i, sid in assignment.items()})
+            for (t, b_obs), fsubs, assignment in zip(behaviour_obs, subs, seat_assign)]
     rows = aggregate_windows(frames, args.window)
     write_csv(rows, out)
     print(f"{len(frames)} frames -> {len(rows)} windows of {args.window:g}s; saved {out}")
@@ -254,11 +377,25 @@ def run(args) -> int:
             aggregate_behaviour_windows(behaviour_obs, seat_base.ids, args.window,
                                         max_activity=args.max_activity), behaviour_out)
         print(f"per-seat behaviour saved to {behaviour_out}")
+        groups_out = out.with_suffix(".groups.csv")
+        write_group_csv(
+            aggregate_group_windows(seat_obs, seat_base.ids, args.window, behaviour_obs,
+                                    max_activity=args.max_activity), groups_out)
+        print(f"per-group windows saved to {groups_out}")
     if args.events:
         events_out = out.with_suffix(".events.csv")
         if Path(args.events).resolve() != events_out.resolve():
             shutil.copyfile(args.events, events_out)
         print(f"events copied to {events_out}")
+    if not getattr(args, "no_history", True):
+        try:  # best effort: the run's outputs are already written
+            from .history import add_lesson
+
+            row = add_lesson(out, args.history, events_csv=args.events,
+                             groups_json=args.groups, thresholds=args.thresholds)
+            print(f"lesson {row['lesson_id']} added to history {args.history}")
+        except Exception as e:  # noqa: BLE001
+            print(f"warning: history not updated ({e}); outputs above are kept")
     print(f"Plot: python -m attention.classlevel.report {out}"
           + (f" --events {out.with_suffix('.events.csv')}" if args.events else "")
           + (f" --seats-csv {seats_out} --behaviour-csv {out.with_suffix('.behaviour.csv')}"
@@ -285,6 +422,11 @@ def main(argv=None) -> int:
                    help="max movement per sampled frame (body scales) still counted as participating "
                         "(default: BehaviourThresholds.max_activity)")
     p.add_argument("--imgsz", type=int, default=1280)
+    p.add_argument("--no-history", action="store_true",
+                   help="do not add this lesson to the local history (runs/history/history.csv)")
+    p.add_argument("--history", type=Path, default=Path("runs/history/history.csv"),
+                   help="local lesson history CSV")
+    p.add_argument("--groups", type=Path, help="groups.json of the seating layout (history layout_id)")
     args = p.parse_args(argv)
     if args.window <= 0:
         raise SystemExit("--window must be positive")
