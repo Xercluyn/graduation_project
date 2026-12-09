@@ -141,8 +141,9 @@ def test_facts():
     assert f["duration_min"] == 30
     assert f["shares_pct"]["attentive"] == 50
     assert f["coverage_pct"] == 70  # unknown = 0.3 on average
-    assert f["peak"] == {"start_min": 0, "pct": 70}
-    assert f["drop"] == {"from_min": 5, "to_min": 10, "from_pct": 70, "to_pct": 30, "points": 40}
+    assert f["peak"] == {"start_min": 0, "end_min": 5, "pct": 70}
+    # the 70% -> 30% step is the start of "group work": not reported as a drop (phase boundary)
+    assert "drop" not in f
     assert f["phases"] == [{"label": "start", "start_min": 0, "attentive_pct": 70},
                            {"label": "group work", "start_min": 10, "attentive_pct": 40}]
     assert f["groups_pct"] == {"A": 80, "B": 40}
@@ -156,7 +157,7 @@ def test_template_contains_numbers_and_passes_own_checks():
     for n in ("30", "70", "50", "40", "80", "10", "60"):
         assert n in text
     assert "グループA" in text and "グループB" in text
-    assert "40ポイント低下" in text and "10ポイント上昇" in text
+    assert "40ポイント" not in text and "10ポイント上昇" in text
     assert "調整前" in text
     assert sm.check(text, fs) == []
 
@@ -189,8 +190,9 @@ def test_check_full_width_digits_ok(fs):
 def test_check_wrong_direction(fs):
     bad = sm.template_text(fs).replace("10ポイント上昇", "10ポイント低下")
     assert any("向き" in x for x in sm.check(bad, fs))
-    bad2 = sm.template_text(fs).replace("40ポイント低下", "40ポイント上昇")
-    assert any("向き" in x for x in sm.check(bad2, fs))
+    fs2 = sm.findings_from(lesson_facts(events=[]))  # no events: drop measured over the whole lesson
+    bad2 = sm.template_text(fs2).replace("40ポイント低下", "40ポイント上昇")
+    assert any("向き" in x for x in sm.check(bad2, fs2))
 
 
 def test_check_causal_word(fs):
@@ -212,17 +214,18 @@ def test_check_unknown_group_letter(fs):
 # ---------------- summary: model + fallback ----------------
 
 def test_summarise_accepts_good_rewrite(fs):
-    good = sm.template_text(fs).replace("でした。", "です。")
+    good = sm.template_document(fs).replace("でした。", "です。")
     seen = []
     r = sm.summarise(fs, lambda m: seen.append(m) or good)
     assert r["source"] == "ai" and r["text"] == good
+    assert r["headline"] and r["body"]
     assert len(seen) == 1
     assert [m["role"] for m in seen[0]] == ["system", "user"]
-    assert sm.template_text(fs) in seen[0][1]["content"]  # only the template's facts are sent
+    assert sm.template_document(fs) in seen[0][1]["content"]  # only the template's facts are sent
 
 
 def test_summarise_retries_then_accepts(fs):
-    good = sm.template_text(fs)
+    good = sm.template_document(fs)
     replies = iter(["原因は不明ですが 99%", good])
     calls = []
 
@@ -237,7 +240,7 @@ def test_summarise_retries_then_accepts(fs):
 
 def test_summarise_falls_back_after_two_failures(fs):
     r = sm.summarise(fs, lambda m: "授業は良かったです。")
-    assert r["source"] == "template" and r["text"] == sm.template_text(fs)
+    assert r["source"] == "template" and r["text"] == sm.template_document(fs)
     assert "twice" in r["note"]
 
 
@@ -260,11 +263,13 @@ def test_main_writes_outputs(tmp_path):
 
     def model(msgs):
         tmpl_holder["user"] = msgs[1]["content"]
-        return msgs[1]["content"].split("元の文章:\n")[1].split("\n\n")[0]
+        return msgs[1]["content"].split("元の文章:\n")[1].split("\n\n必ず含める")[0]
     rc = sm.main([str(p), "--backend", "local", "--history", str(h)], model_fn=model)
     assert rc == 0
     md = p.with_suffix(".summary.md").read_text(encoding="utf-8")
     assert "AI-written, numbers verified" in md and "| 前を向いていた | 50% |" in md
+    head_line = md.split("\n")[4]
+    assert head_line.startswith("**") and head_line.endswith("**")  # bold headline
     data = json.loads(p.with_suffix(".summary.json").read_text(encoding="utf-8"))
     assert data["source"] == "ai" and data["fallback"] is False and data["model"] == sm.DEFAULT_MODEL
     assert "「quiz」" in data["template"]
@@ -272,3 +277,67 @@ def test_main_writes_outputs(tmp_path):
     rc = sm.main([str(p), "--history", str(h)])
     assert rc == 0
     assert "_template_" in p.with_suffix(".summary.md").read_text(encoding="utf-8")
+
+
+# ---------------- summary: headline, in-phase drop, evaluative words, caveats ----------------
+
+def test_drop_never_spans_a_phase_boundary():
+    # lecture 0-20 min: 70% then a smaller in-phase dip to 55%; group work from 20 min at 20%
+    att = [0.7] * 10 + [0.55] * 10 + [0.2] * 10
+    f = sm.build_facts(rows_from(att), events=[(0, "講義"), (1200, "グループワーク")], lesson="x")
+    assert f["drop"]["phase"] == "講義" and f["drop"]["points"] == 15
+    assert (f["drop"]["from_min"], f["drop"]["to_min"]) == (5, 10)
+    text = sm.template_text(sm.findings_from(f))
+    assert "「講義」の中で最も大きく下がった" in text and "50ポイント" not in text
+
+
+def test_short_tail_bins_are_ignored():
+    # phase "b" starts at 7 min: the 5-7 min tail of "start" is only 2 of 5 min and is dropped
+    att = [0.6] * 7 + [0.1] * 23
+    f = sm.build_facts(rows_from(att), events=[(420, "b")], lesson="x")
+    starts = [f["peak"]["start_min"]] + ([f["drop"]["from_min"]] if "drop" in f else [])
+    assert 5 not in starts
+
+
+def test_template_has_headline_and_paragraphs(fs):
+    doc = sm.template_document(fs, "見出しです。")
+    head, body = sm.split_headline(doc)
+    assert head == "見出しです。" and body.count("\n\n") >= 2
+    assert sm.check(sm.template_document(fs), fs, require_headline=True) == []
+
+
+def test_headline_text_uses_fact_numbers():
+    f = lesson_facts()
+    h = sm.headline_text(f)
+    assert "50%" in h and "10ポイント上昇" in h
+    fs = sm.findings_from(f)
+    assert sm.check(h + "\n\n" + sm.template_body(fs), fs, require_headline=True) == []
+
+
+def test_missing_headline_fails(fs):
+    one_block = sm.template_text(fs)
+    assert any("見出し" in x for x in sm.check(one_block, fs, require_headline=True))
+
+
+def test_reorganised_rewrite_passes(fs):
+    # paragraphs reordered, markdown-bold headline: all numbers, letters, labels and caveats kept
+    head, body = sm.split_headline(sm.template_document(fs))
+    paras = body.split("\n\n")
+    reordered = "**" + head + "**\n\n" + "\n\n".join([paras[1], paras[0], *paras[2:]])
+    r = sm.summarise(fs, lambda m: reordered)
+    assert r["source"] == "ai" and r["headline"] == head and r["attempts"][0]["failures"] == []
+
+
+def test_evaluative_word_fails(fs):
+    bad = sm.template_document(fs).replace("でした。", "で、良好でした。", 1)
+    assert any("評価" in x for x in sm.check(bad, fs, require_headline=True))
+
+
+def test_missing_caveat_fails(fs):
+    bad = sm.template_document(fs).replace("判定のしきい値はまだ調整前です。", "")
+    assert any("limitations" in x for x in sm.check(bad, fs, require_headline=True))
+
+
+def test_missing_phase_label_fails(fs):
+    bad = sm.template_document(fs).replace("「group work」", "「後半」")
+    assert any("phase" in x for x in sm.check(bad, fs, require_headline=True))

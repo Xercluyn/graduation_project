@@ -20,20 +20,27 @@ sent to the model: never names, seat IDs or student IDs.
 1. **Fact sheet (code, deterministic).** Computed locally from the lesson CSVs:
    - lesson length and how much of it could be judged (coverage)
    - overall attention % and participation %
-   - biggest drop and biggest peak (time, size)
+   - biggest drop and biggest peak (time, size); with lesson events the drop is measured only inside a
+     phase (5-minute bins restart at each phase start, tails shorter than half a bin are ignored), so a
+     planned change of activity is never reported as a drop
    - attention/participation per lesson phase (from the events file, if any)
    - groups (by letter) with the highest and lowest attention
    - change against the mean of earlier lessons (local history)
    - limitations to state (e.g. thresholds not tuned yet, low coverage)
-2. **Template summary (code, deterministic) — the trusted core.** Each finding becomes a fixed Japanese
-   sentence. This version is always 100% faithful to the data and is always available.
-3. **AI rewrite (optional).** A model rewrites the template into natural Japanese. It may **not** add
-   findings, causes, or advice.
+2. **Template summary (code, deterministic) — the trusted core.** A one-sentence headline (attention
+   level, and the change against past lessons when there is a history), then each finding as a fixed
+   Japanese sentence, grouped into short paragraphs (overall / time course and phases / groups / caveats).
+   This version is always 100% faithful to the data and is always available.
+3. **AI rewrite (optional).** A model reorganises the template: its own one-sentence headline with the most
+   important finding, then 2-4 short paragraphs; it may merge and reorder sentences and drop redundant
+   wording. It may **not** add findings, causes, advice or evaluations.
 4. **Automatic checks** on the AI version. It is accepted only if:
    - every number and group letter exactly matches the template / fact sheet;
    - direction words (上昇 / 低下 / 増加 / 減少 …) match the sign of the underlying change;
    - no causal language (〜ので, 〜ため, なぜなら, 原因 …) and no claims outside the findings;
-   - no finding is missing.
+   - no evaluative words (良好, 悪い, 問題, 優秀, 不十分, 素晴らしい, 心配);
+   - no finding is missing, including every phase label and every caveat (untuned thresholds, laptop time);
+   - the first line is a one-sentence headline followed by the body.
    On failure: retry once, then **fall back to the template**. An unchecked AI sentence is never shown.
 5. **Output.** The report shows the summary next to the findings table, labelled
    "AI-written, numbers verified" (or "template" on fallback). The summary is saved together with the fact

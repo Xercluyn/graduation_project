@@ -194,13 +194,18 @@ numbers, so a jump at that marker is not a change in the class).
 ```
 
 **Daily summary (Japanese).** `summary` builds a fact sheet from the lesson's CSVs (sibling `.groups.csv`,
-`.behaviour.csv`, `.events.csv` and the history are picked up automatically), turns it into fixed Japanese
-sentences (the template, always faithful), and optionally lets a **local** model rewrite them. The rewrite is
-accepted only if every number and group letter comes from the template, rise/fall words match each change,
-it has no causal wording (ので, ため, 原因, 影響, ...) and no finding is missing; otherwise the model gets one
-retry with the reasons, then the template is used. Output: `<lesson>.class.summary.md` (labelled
-"AI-written, numbers verified" or "template", followed by a numbers table) and `<lesson>.class.summary.json`
-(facts, checks, model). Only numbers, your event labels and group letters reach the model; no names or IDs.
+`.behaviour.csv`, `.events.csv` and the history are picked up automatically), turns it into a one-sentence
+headline plus fixed Japanese sentences in short paragraphs (the template, always faithful), and optionally
+lets a **local** model reorganise it: its own headline, then 2-4 short paragraphs, merging and reordering
+sentences. The rewrite is accepted only if every number and group letter comes from the template, rise/fall
+words match each change, it has no causal wording (ので, ため, 原因, 影響, ...) and no evaluative words (良好,
+悪い, 問題, ...), every phase label and caveat is kept, no finding is missing and the first line is a
+one-sentence headline; otherwise the model gets one retry with the reasons, then the template is used. With
+lesson events, the "biggest drop" is measured only inside a phase (time bins restart at each phase start),
+so the expected change when, e.g., group work starts is not reported as a drop. Output:
+`<lesson>.class.summary.md` (labelled "AI-written, numbers verified" or "template", the headline in bold,
+the paragraphs, then a numbers table) and `<lesson>.class.summary.json` (facts, checks, model). Japanese
+prints correctly in Git Bash and PowerShell (the tools switch the console to UTF-8). Only numbers, your event labels and group letters reach the model; no names or IDs.
 Pass `--tuned` once the thresholds are tuned (otherwise the summary says they are untuned defaults).
 
 ```powershell

@@ -6,13 +6,21 @@
 Pipeline (docs/ai-daily-summary.md):
   1. fact sheet: deterministic numbers from the lesson CSVs (class, and when present the sibling
      `.groups.csv`, `.behaviour.csv`, `.events.csv`, plus the local history)
-  2. template: one fixed Japanese sentence per finding; always faithful, always available
+  2. template: a deterministic headline, then one fixed Japanese sentence per finding grouped into
+     short paragraphs (overall / time course and phases / groups / caveats); always faithful,
+     always available
   3. optional local rewrite (`--backend local`): Ollama on this laptop (http://127.0.0.1:11434),
      free, nothing leaves the machine. Only numbers, phase labels and group letters are sent,
-     never names or student ids.
+     never names or student ids. The model may reorganise: a one-sentence headline, then 2-4
+     short paragraphs, merging and reordering sentences.
   4. checks on the rewrite: every number and group letter must come from the template, direction
-     words must match the sign of each change, no causal wording, no finding missing. On failure
-     the model is asked once more with the reasons, then the template is used.
+     words must match the sign of each change, no causal or evaluative wording, every phase label
+     and caveat kept, no finding missing, a headline line present. On failure the model is asked
+     once more with the reasons, then the template is used.
+
+With lesson events, the biggest drop is measured only inside a phase (time bins are split at
+phase starts and never cross a boundary), so the expected change when, e.g., group work starts
+is not reported as a drop.
 
 Outputs `<lesson>.class.summary.md` (the summary, labelled "AI-written, numbers verified" or
 "template", then a numbers table) and `<lesson>.class.summary.json` (facts, findings, backend,
@@ -44,6 +52,9 @@ UP_WORDS = ("上昇", "増加", "上が", "高くな", "高まっ", "伸び", "�
 DOWN_WORDS = ("低下", "減少", "下降", "下が", "低くな", "落ち", "減っ")
 CAUSAL = ("ので", "ため", "なぜなら", "原因", "影響", "によって", "によるもの", "せいで", "おかげ",
           "からだ", "からです", "だから", "ですから", "理由")
+EVALUATIVE = ("良好", "悪い", "問題", "優秀", "不十分", "素晴らしい", "心配", "良かった", "よかった")
+THEMES = ("overall", "time", "groups", "caveat")  # paragraph order
+HEADLINE_MAX = 90  # characters
 LETTER = re.compile(r"(?<![A-Za-z])([A-Z])(?![A-Za-z])")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
@@ -76,6 +87,8 @@ class Finding:
     numbers: list[str] = field(default_factory=list)  # key numbers that must appear
     letters: list[str] = field(default_factory=list)  # key group letters that must appear
     change: int | None = None  # signed change in points (for direction checks)
+    phrases: list[tuple[str, ...]] = field(default_factory=list)  # each: one of these must appear
+    theme: str = "overall"  # paragraph (THEMES)
 
 
 # ---------------- fact sheet ----------------
@@ -99,6 +112,26 @@ def time_bins(rows, size: float) -> list[tuple[float, float]]:
         a[0] += w * r.shares.get(State.ATTENTIVE, 0.0)
         a[1] += w
     return [(k * size, a[0] / a[1]) for k, a in sorted(acc.items()) if a[1] > 0]
+
+
+def phase_bins(rows, size: float, bounds) -> list[tuple[int, str, float, float, float]]:
+    """(phase index, label, bin start, bin end, attentive share) for bins of `size` seconds that
+    restart at every phase start, so no bin crosses a phase boundary. Bins shorter than half of
+    `size` (the tail of a phase) or without data are dropped."""
+    out = []
+    for i, (label, ps, pe) in enumerate(bounds):
+        b = ps
+        while b < pe:
+            be = min(b + size, pe)
+            num = den = 0.0
+            for r in rows:
+                w = max(0.0, min(r.end, be) - max(r.start, b))
+                num += w * r.shares.get(State.ATTENTIVE, 0.0)
+                den += w
+            if be - b >= size / 2 and den > 0:
+                out.append((i, label, b, be, num / den))
+            b = be
+    return out
 
 
 def build_facts(class_rows, events=(), group_rows=(), behaviour_rows=(), history_rows=(),
@@ -137,17 +170,29 @@ def build_facts(class_rows, events=(), group_rows=(), behaviour_rows=(), history
     facts["participation_pct"] = pct(psum / pw) if pw else None
 
     size = max(bin_seconds, max((r.end - r.start for r in class_rows), default=bin_seconds))
-    bins = [(s, pct(v)) for s, v in time_bins(class_rows, size)]
     bin_min = int(round(size / 60))
     facts["bin_min"] = bin_min
+    if events:
+        from .report import phase_bounds
+        # (phase index, phase label, start, end, pct); no bin crosses a phase start
+        bins = [(i, lab, s, e, pct(v)) for i, lab, s, e, v in phase_bins(class_rows, size,
+                                                                       phase_bounds(class_rows, list(events)))]
+    else:
+        bins = [(0, None, s, s + size, pct(v)) for s, v in time_bins(class_rows, size)]
     if len(bins) >= 2:
-        s, v = max(bins, key=lambda b: (b[1], -b[0]))
-        facts["peak"] = {"start_min": int(s // 60), "pct": v}
-        drops = [(bins[i][1] - bins[i + 1][1], i) for i in range(len(bins) - 1)]
-        d, i = max(drops, key=lambda x: (x[0], -x[1]))
-        if d >= 1:
-            facts["drop"] = {"from_min": int(bins[i][0] // 60), "to_min": int(bins[i + 1][0] // 60),
-                             "from_pct": bins[i][1], "to_pct": bins[i + 1][1], "points": d}
+        _, _, s, e, v = max(bins, key=lambda b: (b[4], -b[2]))
+        facts["peak"] = {"start_min": int(s // 60), "end_min": int(e // 60), "pct": v}
+        drops = [(bins[i][4] - bins[i + 1][4], i) for i in range(len(bins) - 1)
+                 if bins[i][0] == bins[i + 1][0]]  # same phase only
+        if drops:
+            d, i = max(drops, key=lambda x: (x[0], -x[1]))
+            if d >= 1:
+                a, b = bins[i], bins[i + 1]
+                facts["drop"] = {"from_min": int(a[2] // 60), "from_end_min": int(a[3] // 60),
+                                 "to_min": int(b[2] // 60), "to_end_min": int(b[3] // 60),
+                                 "from_pct": a[4], "to_pct": b[4], "points": d}
+                if events:
+                    facts["drop"]["phase"] = a[1]
 
     if events:
         facts["phases"] = [
@@ -203,19 +248,24 @@ def findings_from(facts: dict) -> list[Finding]:
     b = facts.get("bin_min", 5)
     if "peak" in facts:
         m, v = facts["peak"]["start_min"], facts["peak"]["pct"]
-        f.append(Finding("peak", f"前を向いていた割合が最も高かったのは開始{m}〜{m + b}分で、{v}%でした。",
-                         [str(m), str(v)]))
+        e = facts["peak"].get("end_min", m + b)
+        f.append(Finding("peak", f"前を向いていた割合が最も高かったのは開始{m}〜{e}分で、{v}%でした。",
+                         [str(m), str(v)], theme="time"))
     if "drop" in facts:
         d = facts["drop"]
+        fe, te = d.get("from_end_min", d["from_min"] + b), d.get("to_end_min", d["to_min"] + b)
+        where = f"「{phase_name(d['phase'])}」の中で" if d.get("phase") else ""
         f.append(Finding(
             "drop",
-            f"最も大きく下がったのは開始{d['from_min']}〜{d['from_min'] + b}分から{d['to_min']}〜{d['to_min'] + b}分"
+            f"{where}最も大きく下がったのは開始{d['from_min']}〜{fe}分から{d['to_min']}〜{te}分"
             f"にかけてで、{d['from_pct']}%から{d['to_pct']}%へ{d['points']}ポイント低下しました。",
             [str(d["from_min"]), str(d["to_min"]), str(d["from_pct"]), str(d["to_pct"]), str(d["points"])],
-            change=-d["points"]))
+            change=-d["points"], phrases=[(phase_name(d["phase"]),)] if d.get("phase") else [], theme="time"))
     for i, p in enumerate(facts.get("phases", [])[:8]):
-        f.append(Finding(f"phase{i}", f"「{phase_name(p['label'])}」（開始{p['start_min']}分〜）では、前を向いていた割合は"
-                                      f"{p['attentive_pct']}%でした。", [str(p["start_min"]), str(p["attentive_pct"])]))
+        name = phase_name(p["label"])
+        f.append(Finding(f"phase{i}", f"「{name}」（開始{p['start_min']}分〜）では、前を向いていた割合は"
+                                      f"{p['attentive_pct']}%でした。", [str(p["start_min"]), str(p["attentive_pct"])],
+                         phrases=[(name,)], theme="time"))
     g = facts.get("groups_pct", {})
     if len(g) >= 2:
         hi = max(g, key=lambda k: (g[k], k))
@@ -223,28 +273,32 @@ def findings_from(facts: dict) -> list[Finding]:
         if g[hi] != g[lo]:
             f.append(Finding("groups", f"グループ別では、前を向いていた割合が最も高かったのはグループ{hi}（{g[hi]}%）、"
                                        f"最も低かったのはグループ{lo}（{g[lo]}%）でした。",
-                             [str(g[hi]), str(g[lo])], [hi, lo]))
+                             [str(g[hi]), str(g[lo])], [hi, lo], theme="groups"))
     h = facts.get("history")
     if h:
         n, m, d = h["n"], h["mean_pct"], h["diff_points"]
         if abs(d) >= 1:
             word = "上昇" if d > 0 else "低下"
             f.append(Finding("history", f"前を向いていた割合は、過去{n}回の授業の平均（{m}%）と比べて{abs(d)}ポイント"
-                                        f"{word}しました。", [str(n), str(m), str(abs(d))], change=d))
+                                        f"{word}しました。", [str(n), str(m), str(abs(d))], change=d,
+                             theme="time"))
         else:
             f.append(Finding("history", f"前を向いていた割合は、過去{n}回の授業の平均（{m}%）とほぼ同じでした。",
-                             [str(n), str(m)]))
-    lim = []
+                             [str(n), str(m)], theme="time"))
+    lim, phrases = [], []
     if not facts.get("tuned"):
         lim.append("判定のしきい値はまだ調整前です。数値は目安として扱ってください。")
+        phrases += [("しきい値", "閾値"), ("調整前", "未調整", "調整されていない", "まだ調整")]
     if C < 50:
         lim.append(f"判定できた割合は{C}%にとどまり、数値の信頼性は低めです。")
     if facts["subs_measured"]:
         lim.append("PCを操作していた時間には、課題以外の操作が含まれている可能性があります。")
+        phrases += [("課題以外",)]
     if h and h.get("mixed_thresholds"):
         lim.append("過去の授業の一部は別のしきい値で計算されています。")
+        phrases += [("別のしきい値", "異なるしきい値", "別の閾値", "異なる閾値")]
     if lim:
-        f.append(Finding("limitations", "".join(lim), [str(C)] if C < 50 else []))
+        f.append(Finding("limitations", "".join(lim), [str(C)] if C < 50 else [], phrases=phrases, theme="caveat"))
     return f
 
 
@@ -254,7 +308,52 @@ def phase_name(label: str) -> str:
 
 
 def template_text(findings: list[Finding]) -> str:
+    """All finding sentences in one run (the reference set of numbers, letters and words)."""
     return "".join(x.text for x in findings)
+
+
+def headline_text(facts: dict) -> str:
+    """Deterministic one-sentence headline: the class's attention, compared with past lessons
+    when there is a history, otherwise with the judged-time share. Uses only fact-sheet numbers."""
+    A, J, h = facts["shares_pct"]["attentive"], facts["attentive_of_judged_pct"], facts.get("history")
+    if h and abs(h["diff_points"]) >= 1:
+        word = "上昇" if h["diff_points"] > 0 else "低下"
+        return (f"前を向いていた割合は平均{A}%で、過去{h['n']}回の授業の平均より"
+                f"{abs(h['diff_points'])}ポイント{word}しました。")
+    if J is not None:
+        return f"前を向いていた割合は平均{A}%（判定できた時間では{J}%）でした。"
+    return f"前を向いていた割合は平均{A}%でした。"
+
+
+def default_headline(findings: list[Finding]) -> str:
+    att = next((x for x in findings if x.id == "attention"), findings[0])
+    return att.text
+
+
+def template_body(findings: list[Finding]) -> str:
+    """Finding sentences grouped into short paragraphs by theme."""
+    paras = ["".join(x.text for x in findings if x.theme == t) for t in THEMES]
+    return "\n\n".join(p for p in paras if p)
+
+
+def template_document(findings: list[Finding], headline: str | None = None) -> str:
+    return (headline or default_headline(findings)) + "\n\n" + template_body(findings)
+
+
+def split_headline(text: str) -> tuple[str, str]:
+    """(headline, body) of a model reply: the first non-empty line, without markdown or a
+    見出し label, is the headline; the rest is the body."""
+    lines = [ln.strip() for ln in text.strip().splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    if not lines:
+        return "", ""
+    head = re.sub(r"^(#+\s*|\*\*)", "", lines[0])
+    head = re.sub(r"^(見出し|タイトル)\s*[:：]\s*", "", head)
+    head = re.sub(r"\*\*$", "", head).strip()
+    body = "\n".join(lines[1:]).strip()
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    return head, body
 
 
 # ---------------- checks ----------------
@@ -267,9 +366,16 @@ def _has_number(text: str, n: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(n)}(?![\d.])", norm(text)) is not None
 
 
-def check(text: str, findings: list[Finding]) -> list[str]:
-    """Reasons the AI text is not acceptable (empty list = accepted)."""
+def check(text: str, findings: list[Finding], require_headline: bool = False) -> list[str]:
+    """Reasons the AI text is not acceptable (empty list = accepted). With `require_headline`,
+    the first line must be a one-sentence headline followed by a body."""
     failures = []
+    if require_headline:
+        head, body = split_headline(text)
+        if not head or not body:
+            failures.append("1行目に見出し（1文）、その後に本文を書いてください")
+        elif len(head) > HEADLINE_MAX or norm(head).rstrip("。").count("。") > 0:
+            failures.append(f"見出しは{HEADLINE_MAX}字以内の1文にしてください")
     tmpl = template_text(findings)
     allowed = set(numbers_in(tmpl))
     extra = sorted(set(numbers_in(text)) - allowed, key=lambda x: float(x))
@@ -282,9 +388,13 @@ def check(text: str, findings: list[Finding]) -> list[str]:
     causal = [w for w in CAUSAL if w in t]
     if causal:
         failures.append(f"因果表現は使えません: {', '.join(causal)}")
+    evaluative = [w for w in EVALUATIVE if w in t and w not in norm(tmpl)]
+    if evaluative:
+        failures.append(f"評価の言葉は使えません: {', '.join(evaluative)}")
     for fd in findings:
         missing = [n for n in fd.numbers if not _has_number(text, n)]
         missing += [g for g in fd.letters if g not in letters_in(text)]
+        missing += [alts[0] for alts in fd.phrases if not any(norm(a) in t for a in alts)]
         if missing:
             failures.append(f"欠けている内容（{fd.id}）: {', '.join(missing)}")
         if fd.change:
@@ -305,15 +415,23 @@ def check(text: str, findings: list[Finding]) -> list[str]:
 
 # ---------------- model ----------------
 
-SYSTEM = ("あなたは授業記録の文章を整える編集者です。『元の文章』を、教師が読みやすい自然な日本語に書き直してください。"
-          "規則: 1) 数値・時刻・グループ名は元の文章のものだけを使い、新しい数値を加えない。"
-          "2) 新しい事実・原因・理由・推測・助言を加えない。「ので」「ため」「原因」「影響」「によって」などの因果表現は使わない。"
-          "3) すべての文の内容を残す。4) 上昇・低下などの向きを変えない。5) 書き直した文章だけを出力する。")
+SYSTEM = ("あなたは授業記録の文章を整える編集者です。『元の文章』を、教師が短時間で読める自然な日本語に再構成してください。"
+          "出力形式: 1行目は、最も重要な事実を1文で述べる見出し（記号や「見出し:」は付けない）。空行のあと、"
+          "本文を2〜4つの短い段落で書く（全体の様子／時間の流れと各段階／グループ／注意点の順）。"
+          "文をまとめたり順序を入れ替えたり、重複する言い回しを省いたりしてよい。"
+          "規則: 1) 数値・時刻・グループ名・「」内の段階名は元の文章のとおりに使い、新しい数値を加えない。"
+          "2) 新しい事実・原因・理由・推測・助言・評価を加えない。「ので」「ため」「原因」「影響」「によって」などの因果表現や、"
+          "「良好」「悪い」「問題」などの評価の言葉は使わない。"
+          "3) すべての事実と注意点（しきい値が調整前であること、PC操作に課題以外が含まれうることなど）を残す。"
+          "4) 上昇・低下などの向きを変えない。5) 見出しと本文だけを出力する。")
 
 
 def messages_for(template: str, findings: list[Finding], failures: list[str] | None = None) -> list[dict]:
     keys = sorted({n for f in findings for n in f.numbers}, key=float)
     user = f"元の文章:\n{template}\n\n必ず含める数値: {', '.join(keys)}"
+    labels = [alts[0] for f in findings if f.id.startswith("phase") for alts in f.phrases]
+    if labels:
+        user += f"\n必ず含める段階名: {'、'.join('「' + x + '」' for x in labels)}"
     if failures:
         user += "\n\n前回の出力には次の問題がありました: " + " / ".join(failures) + "。規則を守って書き直してください。"
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
@@ -341,10 +459,13 @@ def ollama_chat(model: str = DEFAULT_MODEL, host: str = DEFAULT_HOST, timeout: f
     return call
 
 
-def summarise(findings: list[Finding], model_fn: ModelFn | None = None) -> dict:
-    """Template, or the model's rewrite if it passes the checks (one retry), else the template."""
-    tmpl = template_text(findings)
-    result = {"text": tmpl, "source": "template", "attempts": [], "note": ""}
+def summarise(findings: list[Finding], model_fn: ModelFn | None = None, headline: str | None = None) -> dict:
+    """Template, or the model's rewrite if it passes the checks (one retry), else the template.
+    `text` is the whole summary (headline line, blank line, body); `headline`/`body` split it."""
+    head = headline or default_headline(findings)
+    tmpl = template_document(findings, head)
+    result = {"text": tmpl, "headline": head, "body": template_body(findings), "source": "template",
+              "attempts": [], "note": ""}
     if model_fn is None:
         return result
     failures: list[str] | None = None
@@ -354,10 +475,11 @@ def summarise(findings: list[Finding], model_fn: ModelFn | None = None) -> dict:
         except (urllib.error.URLError, OSError, TimeoutError, ValueError) as e:
             result["note"] = f"local model not reachable ({e}); template used"
             return result
-        failures = check(text, findings) if text else ["空の出力"]
+        failures = check(text, findings, require_headline=True) if text else ["空の出力"]
         result["attempts"].append({"text": text, "failures": failures})
         if not failures:
-            result.update(text=text, source="ai")
+            h, b = split_headline(text)
+            result.update(text=f"{h}\n\n{b}", headline=h, body=b, source="ai")
             return result
     result["note"] = "AI rewrite failed the checks twice; template used"
     return result
@@ -385,7 +507,8 @@ def numbers_table(facts: dict) -> list[tuple[str, str]]:
         rows.append(("最も高かった時間帯", f"開始{p['start_min']}〜{p['start_min'] + b}分: {p['pct']}%"))
     if "drop" in facts:
         d = facts["drop"]
-        rows.append(("最も大きな低下", f"{d['from_pct']}% → {d['to_pct']}%（{d['points']}ポイント、開始{d['to_min']}分〜）"))
+        where = f"「{phase_name(d['phase'])}」の中、" if d.get("phase") else ""
+        rows.append(("最も大きな低下", f"{d['from_pct']}% → {d['to_pct']}%（{d['points']}ポイント、{where}開始{d['to_min']}分〜）"))
     for p in facts.get("phases", []):
         rows.append((f"「{phase_name(p['label'])}」", f"{p['attentive_pct']}%"))
     for g, v in facts.get("groups_pct", {}).items():
@@ -406,7 +529,7 @@ def write_outputs(class_csv: Path, facts: dict, findings: list[Finding], result:
     js_path = class_csv.with_suffix(".summary.json")
     label = "AI-written, numbers verified" if result["source"] == "ai" else "template"
     lines = [f"# 授業のまとめ: {facts['lesson_id']}", "", f"_{label}_" + (f" ({result['note']})" if result["note"] else ""),
-             "", result["text"], "", "## 数値", "", "| 項目 | 値 |", "|---|---|"]
+             "", f"**{result['headline']}**", "", result["body"], "", "## 数値", "", "| 項目 | 値 |", "|---|---|"]
     lines += [f"| {_md_cell(k)} | {_md_cell(v)} |" for k, v in numbers_table(facts)]
     lines += ["", "数値はカメラの姿勢判定から自動で計算しています。映像・名前・性格データは使っていません。", ""]
     md_path.write_text("\n".join(lines), encoding="utf-8")
@@ -414,13 +537,25 @@ def write_outputs(class_csv: Path, facts: dict, findings: list[Finding], result:
         "facts": facts, "findings": [asdict(f) for f in findings], "backend": backend,
         "model": model if backend == "local" else None, "source": result["source"],
         "fallback": backend == "local" and result["source"] != "ai", "note": result["note"],
+        "headline": result["headline"], "summary": result["text"],
         "checks": result["attempts"], "template": template_text(findings),
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     return md_path, js_path
 
 
+def utf8_console() -> None:
+    """Print Japanese correctly in Git Bash and PowerShell (Windows consoles default to cp932)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None, model_fn: ModelFn | None = None) -> int:
     from .history import DEFAULT_HISTORY, lesson_id, read_history, set_summary_path
+
+    utf8_console()
     from .report import load_events
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -460,7 +595,7 @@ def main(argv=None, model_fn: ModelFn | None = None) -> int:
                         args.bin, mine.get("thresholds_hash") if mine else None)
     findings = findings_from(facts)
     fn = model_fn if model_fn is not None else (ollama_chat(args.model, args.host) if args.backend == "local" else None)
-    result = summarise(findings, fn if args.backend == "local" else None)
+    result = summarise(findings, fn if args.backend == "local" else None, headline_text(facts))
     md, js = write_outputs(csv_path, facts, findings, result, args.backend, args.model)
     if mine:
         set_summary_path(lesson, md, args.history)

@@ -235,6 +235,9 @@ def plot_trend(rows: list[dict], out: Path) -> None:
 
 
 def main(argv=None) -> int:
+    from .summary import utf8_console
+
+    utf8_console()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add", help="add or update one lesson")

@@ -410,6 +410,9 @@ def print_seat_table(summary: dict[str, dict[str, float]], names: dict[str, str]
 
 
 def main(argv=None) -> int:
+    from .summary import utf8_console
+
+    utf8_console()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("csv", type=Path)
     p.add_argument("--events", type=Path, help="lesson events CSV (t_seconds,label)")
