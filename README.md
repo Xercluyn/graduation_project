@@ -49,11 +49,27 @@ the same way as a fallback.
 > back-view thresholds are **untuned defaults** until the self-test from the back cabinet is recorded (see
 > "Recording side-view samples" below); tune them and save them with `--thresholds`.
 
-1. Turn on your phone hotspot in **2.4 GHz** mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz)
-   and set the camera up on it with the Tapo app. Keep the hotspot name/password fixed.
+1. Put the camera on a **2.4 GHz** network with the Tapo app. Two options:
+   - **Classroom Wi-Fi** (in use since 2026-12-14): it accepts the C220 (plain password network, 2.4 GHz)
+     and the laptop can reach the camera on it. Others on that network can find the camera too, and the
+     camera is shared with other users of the room, so ask the school before relying on it.
+   - **Phone hotspot** in 2.4 GHz mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz), if the
+     school network is not allowed or blocks device-to-device traffic. Keep the hotspot name/password fixed.
 2. In the Tapo app: Camera settings → Advanced → **Camera Account**, set a username and password (for RTSP).
-3. Connect the laptop to the same hotspot, find the camera IP in the app (Device info), and check the stream
-   in VLC: `rtsp://user:pass@<camera-ip>:554/stream1` (full resolution; `stream2` is low resolution).
+   Use letters and digits only: `@` or `:` in the password break the `rtsp://` URL. Never commit them.
+3. Connect the laptop to the **same** network and find the camera IP in the app (Device info). The IP can
+   change after a restart on a school network, so check it before each session. Then, in PowerShell:
+   ```powershell
+   Test-NetConnection <camera-ip> -Port 554     # TcpTestSucceeded : True = the laptop can reach the stream
+   ```
+   and check the stream in VLC: `rtsp://user:pass@<camera-ip>:554/stream1` (full resolution; `stream2` is
+   low resolution). Verified on 2026-12-14: `stream1` gives **2560×1440 at 15 fps** through OpenCV.
+4. Before each session, check the aim and the IP in the Tapo app (other people use the same camera). While
+   students who have not consented are in the room, keep the camera pointed away and run nothing.
+   Other people with the camera login can watch the live view, so the consent form must say so.
+
+Run the commands below in a **PowerShell window**. A `!` line in Claude Code runs Bash, which drops the
+backslashes in `.\.venv\Scripts\python`; there, write `./.venv/Scripts/python` instead.
 
 ```powershell
 # live from the camera (stops after 90 min or Ctrl+C; results are still written)
@@ -368,8 +384,8 @@ side and from behind. The close-up webcam results do not transfer to that view, 
 of yourself first. Do it alone, in the empty classroom:
 
 1. Put the camera where the real one will go: on top of the back cabinet (~1.8 m), aimed at the front.
-   Until the C220 arrives, a phone recording at 1x from the same spot works too. Use at least 1080p so the
-   front rows still have enough pixels.
+   Record from the C220's `stream1` (2560×1440); a phone recording at 1x (at least 1080p) from the same spot
+   is the fallback. The session video **is saved**, so only you may be in view.
    **Quick back-view check (5 min):** sit in a middle seat and a front seat; in each, spend ~10 s each on:
    looking at the board/teacher, looking at the laptop, head down, using the phone, **standing up, turning
    around** toward the back, and **sitting still vs fidgeting** (for the activity threshold). For the
@@ -380,6 +396,9 @@ of yourself first. Do it alone, in the empty classroom:
 2. Sit at a seat, and run one session per seat (2–3 seats: near, middle, far/back):
 
    ```powershell
+   # the C220 (camera login and IP from the Tapo app)
+   .\.venv\Scripts\python -m attention.live --record-only --protocol --source rtsp://user:pass@<camera-ip>:554/stream1 --start-delay 15
+   # fallback: a USB/phone camera as device 1
    .\.venv\Scripts\python -m attention.live --record-only --protocol --source 1 --resolution 1920x1080 --start-delay 15
    ```
 
@@ -434,7 +453,7 @@ of yourself first. Do it alone, in the empty classroom:
    only) with 1 camera (Tapo C220 on the back cabinet, `--view back`): calibration-free labels from body keypoints,
    per-window shares, per-seat heatmap, per-seat participation (low movement + facing laptop or
    front), standing, turned around, posture, activity, lesson-event report.
-3. **Stage 3**: tune the class-level thresholds on self-recorded sessions from the back-cabinet view
+3. **Stage 3** (next; the C220 is set up and its stream verified, 2026-12-14): tune the class-level thresholds on self-recorded sessions from the back-cabinet view
    (sit in near/far seats, follow a known schedule), and evaluate on public datasets (SCB-Dataset).
 4. **Stage 4**: classroom trial (after teacher/school approval and student consent, with opt-out).
    Align with lesson events, post-lesson report, validate against quizzes or self-reports.
