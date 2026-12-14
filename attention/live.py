@@ -189,16 +189,47 @@ def detect(landmarker: vision.FaceLandmarker, frame, ms: int) -> FaceFeatures | 
     return extract_features(result, w, h)
 
 
+DISPLAY_MAX_WIDTH = 1280  # the window is shown at most this wide; recordings keep full resolution
+
+
+def display_factor(frame) -> float:
+    """How much show() will shrink this frame (1.0 for frames up to DISPLAY_MAX_WIDTH wide)."""
+    return max(1.0, frame.shape[1] / DISPLAY_MAX_WIDTH)
+
+
+def fit_for_display(frame):
+    """Scale a large frame (e.g. a 2560x1440 IP camera) down to DISPLAY_MAX_WIDTH.
+
+    cv2.imshow shows frames at 1:1, so a 2560-wide frame overflows a laptop screen and the
+    visible part looks zoomed in compared with the Tapo app.
+    """
+    k = display_factor(frame)
+    if k == 1.0:
+        return frame
+    h, w = frame.shape[:2]
+    return cv2.resize(frame, (round(w / k), round(h / k)), interpolation=cv2.INTER_AREA)
+
+
 def put_lines(frame, lines, origin=(10, 30), color=(255, 255, 255), scale=0.7) -> None:
+    """Draw text lines. Sizes and positions are for a display-sized frame; on larger frames they
+    are scaled up (keeping the distance from the nearest edge) so they look the same after
+    fit_for_display."""
+    k = display_factor(frame)
+    h, w = frame.shape[:2]
     x, y = origin
+    if k != 1.0:
+        x = round(w - (w - x) * k) if x > w / 2 else round(x * k)
+        y = round(h - (h - y) * k) if y > h / 2 else round(y * k)
+    scale_k = scale * k
+    thin, thick = max(1, round(2 * k)), max(1, round(4 * k))
     for line in lines:
-        cv2.putText(frame, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(frame, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 2, cv2.LINE_AA)
-        y += int(32 * scale / 0.7)
+        cv2.putText(frame, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale_k, (0, 0, 0), thick, cv2.LINE_AA)
+        cv2.putText(frame, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale_k, color, thin, cv2.LINE_AA)
+        y += int(32 * scale_k / 0.7)
 
 
 def show(frame) -> int:
-    cv2.imshow(WINDOW, frame)
+    cv2.imshow(WINDOW, fit_for_display(frame))
     return cv2.waitKey(1) & 0xFF
 
 
