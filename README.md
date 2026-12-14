@@ -1,15 +1,15 @@
-# Classroom Attention & Atmosphere Analysis
+# 教室における注意・雰囲気分析
 
-Graduation project: estimate student attention from cameras and summarize the class atmosphere,
-then use it to improve teaching. The main path is **class-level** (one camera, aggregates only, see below).
-The **Stage 1** single-person webcam tool works with one person and a laptop webcam (or a recorded video),
-on CPU only, so it can be tested without the class.
+卒業研究：カメラから学生の注意を推定してクラスの雰囲気を要約し、授業改善に役立てる。
+メインの手法は **クラス単位** である（カメラ1台、集計値のみ。後述）。
+**Stage 1** の1人用Webカメラツールは、1人とノートPCのWebカメラ（または録画済み動画）で動作し、
+CPU のみで動くため、授業がなくてもテストできる。
 
-"Attentive" means looking at the **screen or the teacher** (a calibrated front-of-room zone).
-Other states: `distracted`, `head_down` (writing or sleeping, separated in Stage 2),
-`eyes_closed`, `absent`.
+「注意している（attentive）」とは、**スクリーンまたは教員**（キャリブレーションした教室前方の領域）を見ていることを指す。
+その他の状態：`distracted`、`head_down`（筆記または睡眠。Stage 2 で区別する）、
+`eyes_closed`、`absent`。
 
-## Setup (Windows, PowerShell)
+## セットアップ（Windows、PowerShell）
 
 ```powershell
 python -m venv .venv
@@ -18,149 +18,146 @@ mkdir models
 curl.exe -L -o models/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 ```
 
-## Class-level atmosphere (main path)
+## クラス単位の雰囲気（メインの手法）
 
-The main output is **class-level**: per time window, the share of detected students who are facing the
-front (`attentive`), have their head down (`head_down`), or can't be judged (`unknown`, e.g. looking at their own laptop or
-phone; phones are not counted as distraction because students also use them for learning). The
-`distracted` column is kept in the CSVs but is always 0 for now. No identities and no per-student calibration.
+主な出力は **クラス単位** である。時間ウィンドウごとに、検出された学生のうち、前方を向いている（`attentive`）、
+頭を下げている（`head_down`）、判定できない（`unknown`。例：自分のノートPCやスマートフォンを見ている。
+スマートフォンは学習にも使われるため、注意散漫としては数えない）学生の割合を出す。
+`distracted` 列は CSV に残しているが、現時点では常に 0 である。個人の識別も学生ごとのキャリブレーションも行わない。
 
-**Camera:** one TP-Link **Tapo C220** (2560×1440, ~75° horizontal view, pan/tilt, RTSP) at the **back of the
-room**, standing on its own base on top of the back cabinet (~1.8 m), aimed at the front. The teacher's
-table was too busy. It is in plain view, and students are informed. The Tapo C210 (3MP, wider view) works
-the same way as a fallback.
+**カメラ：** TP-Link **Tapo C220**（2560×1440、水平画角 約75°、パン／チルト、RTSP）1台を**教室後方**に置く。
+後方キャビネットの上（約1.8 m）に本体の台座で直接置き、前方に向ける。教員机は物が多すぎたためである。
+カメラは見える場所にあり、学生には告知している。Tapo C220 の代替として、Tapo C210（3MP、より広い画角）も同じように使える。
 
-- **Mounting:** no tripod or magnet needed. Put a non-slip pad (滑り止めシート) or removable double-sided tape
-  under the base, place it near the front edge of the cabinet top so the cabinet doesn't block the view,
-  and optionally raise it on a small solid block. Aim it with pan/tilt in the Tapo app.
-- **Power:** the camera has no battery. It needs its **9 V / 0.6 A DC adapter** (5.5×2.1 mm plug, 3 m
-  cable) to a wall socket or extension cord, or a USB-PD power bank with a **PD → 9 V DC trigger cable**
-  (a normal 5 V USB power bank does not work). It uses about 1.8 W, so a 10,000 mAh bank lasts a school day.
-- **View from the back:** students sit sideways along long tables running front to back, so they are seen in
-  profile. Looking at the front turns the **back of the head** toward the camera, and looking at a laptop
-  stays in profile with the head tilted down. Near rows are close and partly outside the narrow view at the
-  edges; front rows are ~10 m away (~33 px per head at 2560 px wide).
-- **Privacy:** laptop screens are visible from behind. Only keypoints and window shares are stored, never
-  frames (unless `--debug-video` is used on your own test recordings).
+- **設置：** 三脚やマグネットは不要である。台座の下に滑り止めシートまたは剥がせる両面テープを敷き、
+  キャビネットが視界を遮らないよう天板の前端近くに置く。必要に応じて小さく頑丈な台で高さを上げる。
+  向きは Tapo アプリのパン／チルトで合わせる。
+- **電源：** カメラにはバッテリーがない。**9 V / 0.6 A の DC アダプター**（5.5×2.1 mm プラグ、3 m
+  ケーブル）で壁のコンセントか延長コードにつなぐか、USB-PD モバイルバッテリーと **PD → 9 V DC トリガーケーブル**
+  を使う（通常の 5 V USB モバイルバッテリーでは動かない）。消費電力は約 1.8 W なので、10,000 mAh のバッテリーで授業1日分もつ。
+- **後方からの見え方：** 学生は前後方向に伸びる長机に横向きに座るため、横顔で写る。
+  前方を見ると**後頭部**がカメラ側を向き、ノートPCを見ると横顔のまま頭が下に傾く。近い列はカメラに近く、
+  狭い画角の端では一部が画面外に出る。前方の列は約 10 m 先にある（幅 2560 px で頭1つあたり約 33 px）。
+- **プライバシー：** ノートPCの画面は後方から見える。保存するのはキーポイントとウィンドウごとの割合のみで、
+  フレームは保存しない（自分自身のテスト録画で `--debug-video` を使う場合を除く）。
 
-> **Status:** pass **`--view back`** to the runner for this camera. In back view, "back of the head toward
-> the camera" (nose and eyes hidden, ears and shoulders visible) = attentive; a face visible toward the
-> camera means the student turned around. The default is `--view front` (camera at the teacher's end). The
-> back-view thresholds are **untuned defaults** until the self-test from the back cabinet is recorded (see
-> "Recording side-view samples" below); tune them and save them with `--thresholds`.
+> **現状：** このカメラでは実行スクリプトに **`--view back`** を指定する。後方視点では、「後頭部がカメラを
+> 向いている」（鼻と目が隠れ、耳と肩が見える）= attentive であり、カメラ側に顔が見える場合は学生が
+> 振り返ったことを意味する。デフォルトは `--view front`（カメラが教員側にある場合）である。後方視点の
+> 閾値は、後方キャビネットからのセルフテストを録画するまで**未調整のデフォルト値**である（後述の
+> 「教室での側面視点サンプルの録画」を参照）。調整し、`--thresholds` で保存すること。
 
-1. Put the camera on a **2.4 GHz** network with the Tapo app. Two options:
-   - **Classroom Wi-Fi** (in use since 2026-12-14): it accepts the C220 (plain password network, 2.4 GHz)
-     and the laptop can reach the camera on it. Others on that network can find the camera too, and the
-     camera is shared with other users of the room, so ask the school before relying on it.
-   - **Phone hotspot** in 2.4 GHz mode (iPhone: "Maximize Compatibility"; Android: band 2.4 GHz), if the
-     school network is not allowed or blocks device-to-device traffic. Keep the hotspot name/password fixed.
-2. In the Tapo app: Camera settings → Advanced → **Camera Account**, set a username and password (for RTSP).
-   Use letters and digits only: `@` or `:` in the password break the `rtsp://` URL. Never commit them.
-3. Connect the laptop to the **same** network and find the camera IP in the app (Device info). The IP can
-   change after a restart on a school network, so check it before each session. Then, in PowerShell:
+1. Tapo アプリでカメラを **2.4 GHz** のネットワークに接続する。方法は2つある：
+   - **教室の Wi-Fi**（2026-12-14 から使用中）：C220 を接続でき（パスワードのみのネットワーク、2.4 GHz）、
+     ノートPCからもカメラに到達できる。ただし同じネットワーク上の他の人もカメラを見つけられ、
+     カメラはこの部屋の他の利用者とも共有しているので、これに頼る前に学校に確認すること。
+   - **スマートフォンのテザリング（ホットスポット）** を 2.4 GHz モードで使う（iPhone：「互換性を優先」、Android：
+     バンド 2.4 GHz）。学校のネットワークが使えない場合や、機器間の通信がブロックされる場合に使う。ホットスポットの名前とパスワードは固定しておく。
+2. Tapo アプリで「カメラ設定 → 詳細設定 → **カメラアカウント**」を開き、ユーザー名とパスワードを設定する（RTSP 用）。
+   英字と数字のみを使うこと：パスワードに `@` や `:` が入ると `rtsp://` URL が壊れる。これらは決してコミットしない。
+3. ノートPCを**同じ**ネットワークに接続し、アプリ（デバイス情報）でカメラの IP を確認する。学校のネットワークでは
+   再起動後に IP が変わることがあるので、毎回の授業前に確認する。続いて PowerShell で：
    ```powershell
-   Test-NetConnection <camera-ip> -Port 554     # TcpTestSucceeded : True = the laptop can reach the stream
+   Test-NetConnection <camera-ip> -Port 554     # TcpTestSucceeded : True ならノートPCからストリームに到達できる
    ```
-   and check the stream in VLC: `rtsp://user:pass@<camera-ip>:554/stream1` (full resolution; `stream2` is
-   low resolution). Verified on 2026-12-14: `stream1` gives **2560×1440 at 15 fps** through OpenCV.
-4. Before each session, check the aim and the IP in the Tapo app (other people use the same camera). While
-   students who have not consented are in the room, keep the camera pointed away and run nothing.
-   Other people with the camera login can watch the live view, so the consent form must say so.
+   を実行し、VLC でストリームを確認する：`rtsp://user:pass@<camera-ip>:554/stream1`（フル解像度。`stream2` は
+   低解像度）。2026-12-14 に確認済み：`stream1` は OpenCV 経由で **2560×1440、15 fps** となる。
+4. 毎回の授業前に、Tapo アプリでカメラの向きと IP を確認する（同じカメラを他の人も使っている）。
+   同意していない学生が教室にいる間は、カメラを別の方向に向け、何も実行しない。
+   カメラのログイン情報を持つ他の人はライブ映像を見られるので、同意書にもその旨を書く必要がある。
 
-Run the commands below in a **PowerShell window**. A `!` line in Claude Code runs Bash, which drops the
-backslashes in `.\.venv\Scripts\python`; there, write `./.venv/Scripts/python` instead.
+以下のコマンドは **PowerShell ウィンドウ**で実行する。Claude Code の `!` 行は Bash で実行されるため、
+`.\.venv\Scripts\python` のバックスラッシュが消えてしまう。その場合は `./.venv/Scripts/python` と書く。
 
 ```powershell
-# live from the camera (stops after 90 min or Ctrl+C; results are still written)
+# カメラからライブ解析（90分経過または Ctrl+C で停止。それでも結果は書き出される）
 .\.venv\Scripts\python -m attention.classlevel.run --source rtsp://user:pass@192.168.x.x:554/stream1 --max-seconds 5400
-# a recorded video, 30 s windows, with lesson markers
+# 録画済み動画、30 秒ウィンドウ、授業イベントのマーカー付き
 .\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --window 30 --events events.csv
-# plot: stacked shares over time + facing-front line + event markers
+# グラフ：割合の時系列の積み上げ＋前方を向いている割合の線＋イベントマーカー
 .\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --events lesson.class.events.csv
 ```
 
-Options: `--fps 2` (frames analysed per second, CPU-only), `--window 10` (seconds per row),
-`--thresholds file.json` (tuned `ClassThresholds`), `--imgsz 1280`. The output CSV has one row per window:
-`start,end,frames,mean_persons`, the four shares, and four **sub-label** shares (below). The events file is
-plain `t_seconds,label` lines that you type yourself, e.g. `600,exercise start`.
+オプション：`--fps 2`（1秒あたりに解析するフレーム数。CPU のみ）、`--window 10`（1行あたりの秒数）、
+`--thresholds file.json`（調整済みの `ClassThresholds`）、`--imgsz 1280`。出力 CSV はウィンドウごとに1行で、
+`start,end,frames,mean_persons`、4つの割合、および4つの**サブラベル**の割合（後述）を含む。イベントファイルは
+自分で入力する単純な `t_seconds,label` 形式の行である（例：`600,exercise start`）。
 
-**Sub-labels** (columns `writing`, `resting` are parts of `head_down`; `laptop_active`, `laptop_passive` are
-parts of `unknown`; reading is not separated for now):
+**サブラベル**（`writing`、`resting` 列は `head_down` の内訳、`laptop_active`、`laptop_passive` 列は
+`unknown` の内訳である。読書は現時点では区別しない）：
 
-| Sub-label | Rule (all thresholds in `ClassThresholds`, untuned defaults) |
+| サブラベル | ルール（閾値はすべて `ClassThresholds` にあり、未調整のデフォルト値） |
 |---|---|
-| `writing` | Head down AND a **book/notebook** detected at the student (the book wins over a laptop/phone), OR, with no device, the **hand proxy**: a wrist below the shoulder line within `writing_wrist_dx`=1.0 body scales of the head. When the student is followed over time, the hand proxy also needs steady wrist motion (`writing_motion_min`=0.12 to `writing_motion_max`=0.3 body scales per sampled frame). The detector has no pen/pencil class, and pens are a few pixels wide at 5-10 m. |
-| `resting` | Head down, not writing, in an episode that holds the **sleep pose** (back view: ears at/below the shoulder line, `sleep_ear_rise`=0.0; front view: `sleep_head_height`=0.3 head sizes; body activity ≤ `sleep_max_activity`=0.1) for `sleep_pose_seconds`=30, OR lasts `rest_minutes`=7 in total. Gaps up to `rest_gap_seconds`=20 do not break an episode, and the **whole episode** is relabelled. |
-| `laptop_active` | Laptop time (UNKNOWN with a laptop): a wrist in the laptop's keyboard area (`keyboard_margin`=0.5), hand motion ≥ `laptop_hand_motion_min`=0.05 there within the last `active_window_seconds`=10, and not leaning back. |
-| `laptop_passive` | Laptop time, not active, hands away from the keyboard or still, and not leaning in (head height ≥ `lean_back_head_height`=0.6 body scales, or unknown), for `passive_minutes`=2. |
+| `writing` | 頭が下がっていて、かつ学生のところで**本／ノート**が検出されている（ノートPC／スマートフォンより本が優先される）。または、機器がない場合は**手による代理指標**：手首が肩のラインより下にあり、頭から `writing_wrist_dx`=1.0 ボディスケール以内にある。学生を時間方向に追跡している場合、手による代理指標には手首の安定した動き（サンプルフレームあたり `writing_motion_min`=0.12 〜 `writing_motion_max`=0.3 ボディスケール）も必要である。検出器にはペン／鉛筆のクラスがなく、5〜10 m 先ではペンの幅は数ピクセルしかない。 |
+| `resting` | 頭が下がっていて筆記しておらず、**睡眠姿勢**（後方視点：耳が肩のライン上またはそれより下、`sleep_ear_rise`=0.0。前方視点：`sleep_head_height`=0.3 頭サイズ。体の活動量 ≤ `sleep_max_activity`=0.1）が `sleep_pose_seconds`=30 続くエピソード、または合計で `rest_minutes`=7 続くエピソード。`rest_gap_seconds`=20 までの途切れはエピソードを分断せず、**エピソード全体**のラベルを付け直す。 |
+| `laptop_active` | ノートPCの時間（ノートPCありの UNKNOWN）：手首がノートPCのキーボード領域内にあり（`keyboard_margin`=0.5）、直近 `active_window_seconds`=10 以内にそこで手の動きが `laptop_hand_motion_min`=0.05 以上あり、かつ後ろにもたれていない。 |
+| `laptop_passive` | ノートPCの時間で、アクティブではなく、手がキーボードから離れているか静止しており、前かがみでない（頭の高さ ≥ `lean_back_head_height`=0.6 ボディスケール、または不明）状態が `passive_minutes`=2 続く。 |
 
-The time-based rules follow each person **per seat** with `--seats`, otherwise with an in-memory tracker
-(nearest head to the previous frame); tracker ids are never written. **Screen content is never analysed:**
-`laptop_active` / `laptop_passive` mean hands-on vs hands-off, not on-task vs off-task. Games played with the
-keyboard/mouse look active, and a video watched while leaning in looks active.
+時間に基づくルールでは、`--seats` を指定すると各人を**座席ごと**に追跡し、指定しない場合はメモリ上のトラッカー
+（前フレームで最も近い頭）で追跡する。トラッカーの ID は書き出さない。**画面の内容は一切解析しない：**
+`laptop_active` / `laptop_passive` は手を動かしているか否かを意味し、課題に取り組んでいるか否かを意味しない。
+キーボード／マウスで遊ぶゲームはアクティブに見え、前かがみで見ている動画もアクティブに見える。
 
-**Privacy rules**
+**プライバシーのルール**
 
-- Only per-window aggregates are stored: no frames, keypoints, identities or track ids. Raw video is not
-  recorded by this tool. `--debug-video` writes an annotated video and is only for tuning on your **own**
-  recordings, never class footage.
-- Per-student results (below) cover only students who consented; everyone else stays an anonymous seat
-  id and is only part of the class-level numbers.
-- Students are informed beforehand (the camera is visible, not hidden) and can opt out; the camera is not
-  used without the teacher's and school's approval.
+- 保存するのはウィンドウごとの集計値のみであり、フレーム、キーポイント、個人の識別情報、トラッキング ID は保存しない。
+  このツールは生の映像を録画しない。`--debug-video` は注釈付きの動画を書き出すもので、**自分自身の**録画での
+  調整専用であり、授業の映像には決して使わない。
+- 学生ごとの結果（後述）は同意した学生のみを対象とする。それ以外の学生は匿名の座席 ID のままで、
+  クラス単位の数値にのみ含まれる。
+- 学生には事前に告知し（カメラは隠さず見える場所にある）、参加を拒否できるようにする。教員と学校の承認なしに
+  カメラは使わない。
 
-## Per-student attention (by seat)
+## 学生ごとの注意（座席単位）
 
-Alongside the class atmosphere, attention is tracked **per seat**: seats on the long tables are fixed, so each
-detected head is matched to the nearest seat (no face recognition). The teacher gets a per-student heatmap and
-table, but **only for students who consented**: names come from a separate CSV and are joined at report time;
-the per-seat results CSV holds anonymous seat ids only.
+クラスの雰囲気と並行して、注意を**座席ごと**に追跡する。長机の座席は固定なので、検出された各頭を最も近い
+座席に対応づける（顔認識は使わない）。教員は学生ごとのヒートマップと表を得られるが、**同意した学生のみ**が対象である。
+名前は別の CSV から取得してレポート作成時に結合し、座席ごとの結果 CSV には匿名の座席 ID のみを保持する。
 
-1. **Seat map (once per camera position):** grab a frame from the fixed camera (ideally with students seated,
-   or the empty room) and click where each seated head appears. `--auto` pre-fills from detected heads.
+1. **座席マップ（カメラ位置ごとに1回）：** 固定したカメラからフレームを1枚取得し（できれば学生が着席した状態、
+   または空の教室）、着席した各頭が写る位置をクリックする。`--auto` を付けると検出された頭から事前入力する。
 
    ```powershell
    .\.venv\Scripts\python -m attention.classlevel.seatmap runs/reference.jpg --out runs/seats.json --auto
    ```
 
-   Left click adds a seat (A1, A2, ...; `n` starts the next table B1, ...), right click removes the nearest,
-   `+`/`-` change the match radius, `s` saves, `q` quits. Move the camera = redo the seat map.
-2. **Names (consenting students only):** `runs/names.csv` with lines `seat_id,name`, e.g. `A3,Taro Yamada`.
-   Seats not listed stay anonymous. Students change seats? Edit this file per lesson.
-3. **Run and report:**
+   左クリックで座席を追加し（A1、A2、…。`n` で次の机 B1、… を開始）、右クリックで最も近い座席を削除する。
+   `+`/`-` で対応づけの半径を変更し、`s` で保存、`q` で終了する。カメラを動かしたら座席マップを作り直す。
+2. **名前（同意した学生のみ）：** `runs/names.csv` に `seat_id,name` 形式の行を書く（例：`A3,Taro Yamada`）。
+   記載のない座席は匿名のままである。学生が席を替える場合は、授業ごとにこのファイルを編集する。
+3. **実行とレポート：**
 
    ```powershell
    .\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --seats runs/seats.json
    .\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --seats-csv lesson.class.seats.csv --names runs/names.csv
    ```
 
-   The report adds `lesson.class.seats.png` (seat × time heatmap of attentive share, grey = absent) and prints
-   per student: attentive %, `attentive_of_judged` (UNKNOWN, e.g. own laptop, excluded from the denominator),
-   head down %, distracted %, unknown %, present %.
+   レポートは `lesson.class.seats.png`（座席 × 時間の attentive 割合のヒートマップ。灰色 = 不在）を追加し、
+   学生ごとに次を表示する：attentive %、`attentive_of_judged`（自分のノートPCなどの UNKNOWN を分母から除いたもの）、
+   head down %、distracted %、unknown %、present %。
 
-Per-student results describe behaviour seen by one camera with simple rules; they are a conversation starter
-for the teacher, not a grade.
+学生ごとの結果は、1台のカメラから見えた行動を単純なルールで記述したものである。教員にとっての対話のきっかけであり、
+成績評価ではない。
 
-## Behaviour / participation (per seat)
+## 行動・参加（座席単位）
 
-With `--seats`, the runner also writes `<out>.behaviour.csv`: per seat and window, body-language signals from
-the same keypoints (no extra model). People not matched to a seat in the section are left out of all
-per-student outputs (they still count in the class-level shares).
+`--seats` を指定すると、実行スクリプトは `<out>.behaviour.csv` も書き出す。これは座席とウィンドウごとの、
+同じキーポイントから得たボディランゲージの信号である（追加のモデルは使わない）。そのセクションでどの座席にも
+対応づけられなかった人は、学生ごとの出力すべてから除外される（クラス単位の割合には引き続き含まれる）。
 
-**Participation** (hand raising is not used — it is rare in this class): in a processed frame, a student
-participates when they **move little** (body activity ≤ `--max-activity`, default 0.3) **and** their head
-faces **either their own laptop or the front/teacher**, **or they are writing**. Resting and
-`laptop_passive` never count. The per-window `participation` is the share of *judged*
-frames (facing and activity both known) that meet this; it is empty when nothing could be judged.
+**参加**（挙手は使わない。このクラスではほとんど見られないためである）：処理したフレームにおいて、学生が
+**あまり動いておらず**（体の活動量 ≤ `--max-activity`、デフォルト 0.3）、**かつ**頭が**自分のノートPCまたは
+前方／教員**のどちらかを向いているか、**または筆記している**場合に参加しているとみなす。resting と
+`laptop_passive` は決して参加に数えない。ウィンドウごとの `participation` は、*判定できた*フレーム
+（向きと活動量の両方が分かるもの）のうち、これを満たすものの割合である。何も判定できなかった場合は空になる。
 
-| Signal | Definition (per processed frame) |
+| 信号 | 定義（処理したフレームごと） |
 |---|---|
-| **Facing** | `front` = the attention label is attentive (facing the teacher/board); `laptop` = head in profile or down **with a laptop detected near the student**; `other` = turned around, profile without a laptop, or head down without a device (writing on paper, sleeping); `unknown` = head keypoints not usable. Reported as `facing_front_share` / `facing_laptop_share`. |
-| **Standing** | Head well above the seat's reference head position from the seat map (unknown without one). |
-| **Turned around** | Back view only: the face is visible toward the back camera (turned to people behind, or away from the front). |
-| **Posture** | `mean_head_height`: head height above the shoulder line, in body scales (low = slumped / leaning down). |
-| **Activity** | Mean **head + shoulder** movement between consecutive processed frames of the same seat, in body scales (fidgeting / moving); restarts after the seat was empty. Wrists are excluded so typing and writing do not count as fidgeting (`body_activity`; `hand_activity` = wrist movement, both in the behaviour CSV). On a still image, detector jitter alone gave ~0.02–0.12, so the 0.3 default sits above that noise floor. |
+| **向き** | `front` = 注意ラベルが attentive（教員／黒板の方を向いている）。`laptop` = 頭が横向きまたは下向きで、**学生の近くでノートPCが検出されている**。`other` = 振り返っている、ノートPCなしで横向き、または機器なしで頭が下向き（紙への筆記、睡眠）。`unknown` = 頭のキーポイントが使えない。`facing_front_share` / `facing_laptop_share` として出力する。 |
+| **起立** | 座席マップにある、その座席の基準となる頭の位置より頭が十分に高い（基準がない場合は不明）。 |
+| **振り返り** | 後方視点のみ：後方のカメラ側に顔が見えている（後ろの人の方を向いている、または前方から顔をそらしている）。 |
+| **姿勢** | `mean_head_height`：肩のラインからの頭の高さ（ボディスケール単位。低い = 猫背／前かがみ）。 |
+| **活動量** | 同じ座席の連続する処理フレーム間での**頭＋肩**の平均移動量（ボディスケール単位。そわそわ／動いている）。座席が空いた後はリセットされる。タイピングや筆記がそわそわとして数えられないよう、手首は除外する（`body_activity`。`hand_activity` = 手首の移動量。どちらも行動 CSV に含まれる）。静止画像では検出器のジッターだけで約 0.02〜0.12 となったため、デフォルトの 0.3 はこのノイズの下限より上にある。 |
 
 ```powershell
 .\.venv\Scripts\python -m attention.classlevel.run --source lesson.mp4 --seats runs/seats.json --view back
@@ -168,133 +165,132 @@ frames (facing and activity both known) that meet this; it is empty when nothing
     --behaviour-csv lesson.class.behaviour.csv --names runs/names.csv
 ```
 
-The report adds participation %, facing front %, facing laptop %, standing %, turned % and mean activity to
-the per-student table, and writes `lesson.class.behaviour.png` (class participation % per window, mean activity
-on a second axis with the `--max-activity` threshold drawn). `--debug-video` (own recordings only) shows `F`
-(front) / `L` (laptop) / `S` (standing) / `T` (turned) next to each label.
+レポートは学生ごとの表に参加 %、前方を向いている %、ノートPCを向いている %、起立 %、振り返り %、平均活動量を追加し、
+`lesson.class.behaviour.png`（ウィンドウごとのクラスの参加 %。第2軸に平均活動量と `--max-activity` の閾値線）
+を書き出す。`--debug-video`（自分自身の録画のみ）では、各ラベルの横に `F`（前方）/ `L`（ノートPC）/
+`S`（起立）/ `T`（振り返り）を表示する。
 
-**Limits:** all thresholds are untuned defaults until checked on the self-test. Students sit facing each other
-across the tables, so **talking to the person opposite cannot be reliably told apart from looking at one's own
-laptop screen** in profile; with a laptop detected both count as `laptop`. The laptop must be **detected near
-the student**, or looking at it counts as `other`. Head down without a device counts as participating only
-when it is recognised as **writing** (book/notebook, or the hand on the desk under the head).
+**制約：** すべての閾値は、セルフテストで確認するまで未調整のデフォルト値である。学生は机を挟んで向かい合って
+座るため、**向かいの人と話していることと、横向きで自分のノートPCの画面を見ていることは確実には区別できない**。
+ノートPCが検出されていれば、どちらも `laptop` と数える。ノートPCが**学生の近くで検出されて**いなければ、
+それを見ていても `other` と数える。機器なしで頭が下がっている場合は、**筆記**（本／ノート、または頭の下の
+机上にある手）と認識されたときのみ参加として数える。
 
-**Per group:** with `--seats` the runner also writes `<out>.groups.csv`, one row per group (seat letter: A1,
-A2 → A) and window: `start,end,group,frames,present,attentive,head_down,writing,resting,unknown,
-laptop_active,laptop_passive,attentive_of_judged,participation` (`present` = occupied member-frames, shares
-among them).
+**グループごと：** `--seats` を指定すると、実行スクリプトは `<out>.groups.csv` も書き出す。グループ（座席の
+アルファベット：A1、A2 → A）とウィンドウごとに1行で、列は `start,end,group,frames,present,attentive,head_down,writing,resting,unknown,
+laptop_active,laptop_passive,attentive_of_judged,participation` である（`present` = 在席したメンバーのフレーム数で、
+割合はその中での値）。
 
-## Lesson phases, history and the daily summary
+## 授業フェーズ、履歴、日次サマリー
 
-Everything here runs on the laptop from the CSVs above; nothing is uploaded.
+ここで説明する処理はすべて、上記の CSV からノートPC上で実行する。何もアップロードしない。
 
-**Per-phase report.** With an events file, the report also splits the lesson into phases: each event starts a
-phase that lasts until the next one, and the time before the first event is the phase `start`. It prints a
-table and writes `<lesson>.class.phases.csv` (duration-weighted shares, sub-labels and, with
-`--behaviour-csv`, participation per phase).
+**フェーズごとのレポート。** イベントファイルがあると、レポートは授業をフェーズにも分割する。各イベントが
+次のイベントまで続くフェーズを開始し、最初のイベントより前の時間はフェーズ `start` となる。表を表示し、
+`<lesson>.class.phases.csv`（継続時間で重み付けした割合、サブラベル、および `--behaviour-csv` を指定した場合は
+フェーズごとの参加）を書き出す。
 
 ```powershell
 .\.venv\Scripts\python -m attention.classlevel.report lesson.class.csv --events lesson.class.events.csv
 ```
 
-**Local history.** `run` adds every lesson to `runs/history/history.csv` (one row per lesson: date, ISO week,
-coverage, overall shares, participation, attentive share per phase, seating `layout_id` from `--groups`, a
-hash of the `--thresholds` file). Running the same lesson again replaces its row. Skip it with
-`--no-history`; add or redo a lesson by hand with `history add`. `history trend` plots the shares per lesson
-and per week, with a marker where the layout or the thresholds changed (retuned thresholds shift the
-numbers, so a jump at that marker is not a change in the class).
+**ローカル履歴。** `run` はすべての授業を `runs/history/history.csv` に追加する（授業ごとに1行：日付、ISO 週、
+カバー率、全体の割合、参加、フェーズごとの attentive 割合、`--groups` から得た座席配置の `layout_id`、
+`--thresholds` ファイルのハッシュ）。同じ授業を再実行すると、その行が置き換えられる。追加しない場合は
+`--no-history` を指定する。授業を手動で追加またはやり直す場合は `history add` を使う。`history trend` は
+授業ごと・週ごとの割合をグラフにし、座席配置や閾値が変わった箇所にマーカーを付ける（閾値を調整し直すと
+数値がずれるため、そのマーカーでの急な変化はクラスの変化ではない）。
 
 ```powershell
 .\.venv\Scripts\python -m attention.classlevel.history add lesson.class.csv --date 2026-12-14 --groups groups.json
 .\.venv\Scripts\python -m attention.classlevel.history trend
 ```
 
-**Daily summary (Japanese).** `summary` builds a fact sheet from the lesson's CSVs (sibling `.groups.csv`,
-`.behaviour.csv`, `.events.csv` and the history are picked up automatically), turns it into a one-sentence
-headline plus fixed Japanese sentences in short paragraphs (the template, always faithful), and optionally
-lets a **local** model reorganise it: its own headline, then 2-4 short paragraphs, merging and reordering
-sentences. The rewrite is accepted only if every number and group letter comes from the template, rise/fall
-words match each change, it has no causal wording (ので, ため, 原因, 影響, ...) and no evaluative words (良好,
-悪い, 問題, ...), every phase label and caveat is kept, no finding is missing and the first line is a
-one-sentence headline; otherwise the model gets one retry with the reasons, then the template is used. With
-lesson events, the "biggest drop" is measured only inside a phase (time bins restart at each phase start),
-so the expected change when, e.g., group work starts is not reported as a drop. Output:
-`<lesson>.class.summary.md` (labelled "AI-written, numbers verified" or "template", the headline in bold,
-the paragraphs, then a numbers table) and `<lesson>.class.summary.json` (facts, checks, model). Japanese
-prints correctly in Git Bash and PowerShell (the tools switch the console to UTF-8). Only numbers, your event labels and group letters reach the model; no names or IDs.
-Pass `--tuned` once the thresholds are tuned (otherwise the summary says they are untuned defaults).
+**日次サマリー（日本語）。** `summary` は授業の CSV からファクトシートを作成し（同じ場所にある `.groups.csv`、
+`.behaviour.csv`、`.events.csv` と履歴は自動で読み込まれる）、それを1文の見出しと、短い段落に分けた固定の
+日本語の文に変換する（テンプレート。常に事実に忠実）。さらに任意で、**ローカル**モデルに再構成させることもできる：
+モデル自身の見出しと、文を統合・並べ替えた 2〜4 個の短い段落である。書き換えが採用されるのは、すべての数値と
+グループのアルファベットがテンプレート由来であり、増減を表す語が各変化と一致し、因果を表す表現（ので、ため、原因、影響、…）
+も評価的な語（良好、悪い、問題、…）も含まず、すべてのフェーズラベルと注意書きが残っており、欠けている所見がなく、
+1行目が1文の見出しである場合に限る。そうでなければ、理由を伝えてモデルに1回だけ再試行させ、それでも駄目なら
+テンプレートを使う。授業イベントがある場合、「最大の低下」はフェーズ内でのみ測る（時間区間は各フェーズの開始で
+リセットされる）ため、例えばグループワークの開始時に予想される変化は低下として報告されない。出力：
+`<lesson>.class.summary.md`（「AI 作成、数値検証済み」または「テンプレート」と表示し、太字の見出し、段落、
+数値の表を続ける）と `<lesson>.class.summary.json`（事実、チェック結果、モデル）。日本語は Git Bash と
+PowerShell で正しく表示される（ツールがコンソールを UTF-8 に切り替える）。モデルに渡るのは数値、自分で付けたイベントラベル、グループのアルファベットのみであり、名前や ID は渡らない。
+閾値を調整したら `--tuned` を指定する（指定しない場合、サマリーには閾値が未調整のデフォルト値である旨が書かれる）。
 
 ```powershell
-.\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv                       # template only
+.\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv                       # テンプレートのみ
 .\.venv\Scripts\python -m attention.classlevel.summary lesson.class.csv --backend local --model qwen3:8b
 ```
 
-The template is the default and the recommended output. In a first test on a synthetic 90-minute lesson,
-Qwen3 8B passed the checks only after one retry (the first try left out a number), took 122 s on the CPU,
-wrote a less informative headline and repeated one phase figure; the checks catch wrong facts, not clumsy
-wording. Use `--backend local` to compare models (e.g. a 14B model later), not as the everyday summary.
+テンプレートがデフォルトであり、推奨する出力である。合成した90分の授業での最初のテストでは、Qwen3 8B は
+1回の再試行の後にようやくチェックに合格し（最初の試行では数値が1つ抜けていた）、CPU で 122 s かかり、
+情報量の少ない見出しを書き、フェーズの数値を1つ繰り返した。チェックは誤った事実は検出するが、ぎこちない
+言い回しは検出しない。`--backend local` は日常のサマリー用ではなく、モデルの比較（例：後で 14B モデルを試す）に使う。
 
-**Ollama setup (free, offline after the download):**
+**Ollama のセットアップ（無料。ダウンロード後はオフラインで動作）：**
 
 ```powershell
 winget install Ollama.Ollama
 ollama pull qwen3:8b
-ollama run qwen3:8b "こんにちは"   # quick test; then check where it runs:
-ollama ps                          # PROCESSOR column: GPU (Intel Arc via Vulkan) or CPU
+ollama run qwen3:8b "こんにちは"   # 簡易テスト。続いて実行場所を確認する：
+ollama ps                          # PROCESSOR 列：GPU（Vulkan 経由の Intel Arc）または CPU
 ```
 
-Use only local model tags: tags ending in `-cloud` run on Ollama's servers. The server listens on
-`127.0.0.1:11434` only. Design and evaluation plan: [docs/ai-daily-summary.md](docs/ai-daily-summary.md).
+ローカルのモデルタグのみを使うこと：`-cloud` で終わるタグは Ollama のサーバー上で実行される。サーバーは
+`127.0.0.1:11434` でのみ待ち受ける。設計と評価計画：[docs/ai-daily-summary.md](docs/ai-daily-summary.md)。
 
-## Seating experiment (Big Five / TIPI-J)
+## 座席配置実験（Big Five / TIPI-J）
 
-Purpose: test whether a personality-based seat change improves the class atmosphere, using this system as the
-measuring tool. Personality is **self-reported** on the free Big Five questionnaire **TIPI-J** (Japanese Ten
-Item Personality Inventory, 小塩・阿部・カトローニ 2012; 10 items, 1–7); it is **never inferred from video**.
-Only consenting students take part, and analysis files use a pseudonymous `student_id` (no real names).
-TIPI-J is free for research use (cite 小塩ほか 2012; terms in [docs/grouping-evidence.md](docs/grouping-evidence.md)).
-Students never see each other's scores, and no type names or labels are shown.
+目的：このシステムを測定ツールとして用い、性格に基づく席替えがクラスの雰囲気を改善するかを検証する。
+性格は無料の Big Five 質問紙 **TIPI-J**（日本語版 Ten Item Personality Inventory、小塩・阿部・カトローニ 2012。
+10 項目、1〜7）による**自己報告**であり、**映像から推定することは決してない**。
+参加するのは同意した学生のみで、分析ファイルでは仮名の `student_id` を使う（実名は使わない）。
+TIPI-J は研究目的なら無料で使用できる（小塩ほか 2012 を引用すること。利用条件は [docs/grouping-evidence.md](docs/grouping-evidence.md)）。
+学生が互いの得点を見ることはなく、タイプ名やラベルも一切表示しない。
 
-Roster `students.csv`: `student_id,consent` plus **either** the five trait scores
-`extraversion,agreeableness,conscientiousness,neuroticism,openness` (each 2–14) **or** the ten raw answers
-`tipi1..tipi10` (each 1–7), which the tool scores itself (each trait = positive item + (8 − reversed item):
-E = 1 + (8−6), A = 7 + (8−2), C = 3 + (8−8), N = 4 + (8−9), O = 5 + (8−10)). Use the official TIPI-J item
-wording and answer labels verbatim from the official form
-(https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf). Only rows with consent are kept. "High" on a trait means above the median of the
-consenting students (class-relative). Neuroticism is stored but not used.
+名簿 `students.csv`：`student_id,consent` に加え、5つの特性得点
+`extraversion,agreeableness,conscientiousness,neuroticism,openness`（各 2〜14）**または** 10 個の回答そのもの
+`tipi1..tipi10`（各 1〜7）の**いずれか**を含める。後者の場合はツールが自動で得点化する（各特性 = 正方向項目 + (8 − 逆転項目)：
+E = 1 + (8−6)、A = 7 + (8−2)、C = 3 + (8−8)、N = 4 + (8−9)、O = 5 + (8−10)）。TIPI-J の項目文と回答選択肢は、
+公式の質問紙にある公式の文言をそのまま使うこと
+(https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf)。同意のある行のみを残す。ある特性が「高い」とは、
+同意した学生の中央値より上であることを意味する（クラス内での相対値）。神経症傾向は保存するが使用しない。
 
-Protocol:
+手順：
 
-1. **Baseline (2-3 lessons):** record with the current seating and `--seats`; for each lesson write a
-   seating file `seat_id,student_id` (e.g. `A3,s017`).
-   **Groups:** a "table" in the analysis is one group of **4-6 students** who sit together (one seat-id
-   letter in `seatmap.py`; press `n` to start the next group, ctrl+click to move a seat into the current
-   group). A long table of 10 becomes two groups; with ~40 students that is about 8 groups (A-H). The
-   seating tool warns about groups outside 4-6.
-2. **Seat change:** split the groups into a treatment section (trait-based seating) and a control section
-   (random seating). `--mode traits` applies an evidence-graded grouping rubric per table (sources and
-   evidence grades: [docs/grouping-evidence.md](docs/grouping-evidence.md)):
-   1. `e_mix`: high-extraversion members are 1/3 to 2/3 of the table (too many extraverts hurts task focus;
-      Barry & Stewart 1997)
-   2. `has_high_A`: at least one high-agreeableness member (team minimum agreeableness; Bell 2007)
-   3. `has_high_C`: at least one high-conscientiousness member (team conscientiousness; Bell 2007)
-   4. `o_mix`: openness mixed (soft term, weak evidence)
+1. **ベースライン（2〜3 回の授業）：** 現在の座席配置のまま `--seats` を付けて記録する。授業ごとに座席ファイル
+   `seat_id,student_id`（例：`A3,s017`）を書く。
+   **グループ：** 分析における「机（table）」とは、一緒に座る **4〜6 人**の1グループである（`seatmap.py` における
+   座席 ID の1つのアルファベット。`n` で次のグループを開始し、ctrl+クリックで座席を現在のグループに移す）。
+   10 人掛けの長机は2グループになり、約 40 人なら約 8 グループ（A〜H）となる。座席配置ツールは 4〜6 人の範囲外の
+   グループについて警告を出す。
+2. **席替え：** グループを処置群セクション（特性に基づく座席配置）と対照群セクション（ランダムな座席配置）に分ける。
+   `--mode traits` は、エビデンスの強さで等級付けしたグループ編成基準を机ごとに適用する（出典とエビデンスの等級：
+   [docs/grouping-evidence.md](docs/grouping-evidence.md)）：
+   1. `e_mix`：外向性が高いメンバーが机の 1/3〜2/3 を占める（外向的な人が多すぎると課題への集中が損なわれる。
+      Barry & Stewart 1997）
+   2. `has_high_A`：協調性が高いメンバーが少なくとも1人いる（チーム内の協調性の最小値。Bell 2007）
+   3. `has_high_C`：勤勉性が高いメンバーが少なくとも1人いる（チームの勤勉性。Bell 2007）
+   4. `o_mix`：開放性が混在している（ソフトな項目。エビデンスは弱い）
 
-   These are the traits the underlying studies measured. There is no "compatible pair" table: no evidence supports one. The tool prints `ok`/`FAIL` per rule
-   and a tier for every table (standard v1.0: **1** all rules pass, **2** rules 1-3 pass, **3** rule 1, 2 or 3
-   fails = avoid); a layout meets the standard when every table is tier 1 or 2. It also prints a **standard
-   score in %** per table and for the whole layout (tier 1 > 88.9%, tier 2 = 88.9%, tier 3 ≤ 77.8%), next to
-   the mean for random seating. The % is agreement with the standard, not a predicted success rate. After the seat change, give the groups **structured cooperative tasks** (shared goal,
-   individual roles): cooperative structure has far stronger evidence than any personality mix. Generate the
-   next layout:
+   これらは元の研究が測定した特性である。「相性の良いペア」の表はない：それを支持するエビデンスがないためである。ツールはルールごとに `ok`/`FAIL` を表示し、
+   すべての机について区分（tier）を表示する（基準 v1.0：**1** すべてのルールに合格、**2** ルール 1〜3 に合格、**3** ルール 1、2、3 の
+   いずれかが不合格 = 避ける）。すべての机が tier 1 または 2 であれば、その配置は基準を満たす。さらに、机ごとと配置全体について
+   **基準スコア（%）** を、ランダムな座席配置での平均と並べて表示する（tier 1 > 88.9%、tier 2 = 88.9%、tier 3 ≤ 77.8%）。
+   この % は基準との一致度であり、予測される成功率ではない。席替えの後は、グループに**構造化された協同学習課題**（共通の目標、
+   個人の役割）を与える：協同的な構造には、どのような性格の組み合わせよりもはるかに強いエビデンスがある。次の座席配置を
+   生成する：
 
    ```powershell
    .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section A,B,C,D --mode traits --seed 0 --out runs/seating_next.csv
    .\.venv\Scripts\python -m attention.classlevel.seating --roster students.csv --seats runs/seats.json --section E,F,G,H --mode random --seed 1
    ```
 
-3. **After (2-3 lessons):** record again the same way.
-4. **Compare:** list the lessons in `experiment.json` (paths relative to it):
+3. **事後（2〜3 回の授業）：** 同じ方法で再び記録する。
+4. **比較：** `experiment.json` に授業を列挙する（パスはこのファイルからの相対パス）：
 
    ```json
    {"treatment": ["A", "B", "C", "D"], "control": ["E", "F", "G", "H"],
@@ -309,158 +305,155 @@ Protocol:
    .\.venv\Scripts\python -m attention.classlevel.compare runs/experiment/experiment.json
    ```
 
-   Output: `compare_groups.csv` (per group and phase), `compare_students.csv` (per student, before/after,
-   paired difference), `compare.png`, and a printed difference-in-differences on `attentive_of_judged`
-   ((treatment after - before) - (control after - before)) with a bootstrap 95% CI over lessons.
-5. **Check the standard in this class:** does a higher standard score go with higher attention?
+   出力：`compare_groups.csv`（グループとフェーズごと）、`compare_students.csv`（学生ごとの事前／事後と
+   対応のある差）、`compare.png`、および `attentive_of_judged` に対する差の差（difference-in-differences）
+   （(処置群の事後 - 事前) - (対照群の事後 - 事前)）と、授業単位のブートストラップによる 95% CI の表示。
+5. **このクラスで基準を検証する：** 基準スコアが高いほど注意も高いか？
 
    ```powershell
    .\.venv\Scripts\python -m attention.classlevel.validate runs/experiment/experiment.json --roster students.csv
    .\.venv\Scripts\python -m attention.classlevel.validate runs/experiment/experiment.json --roster students.csv --fit
    ```
 
-   Prints the Spearman correlation between table score and `attentive_of_judged`, a permutation p-value
-   (tables compared within the same lesson), and `validate.csv`. Under 15 table-lessons it warns that the
-   standard can't be confirmed or rejected; `--fit` (weight tuning, suggestion only) needs at least 30.
-   Rotating small work groups (4–6) over lessons, if the teacher allows, gives far more data.
+   机のスコアと `attentive_of_judged` の Spearman 相関、並べ替え検定の p 値（机は同じ授業内で比較する）を表示し、
+   `validate.csv` を出力する。机×授業が 15 件未満の場合は、基準を支持も棄却もできない旨の警告を出す。`--fit`
+   （重みの調整。提案のみ）には少なくとも 30 件が必要である。教員が許可すれば、授業ごとに小さな作業グループ（4〜6 人）を
+   入れ替えることで、はるかに多くのデータが得られる。
 
-**Measurement uncertainty:** a 2-item scale is noisy, so each student gets a probability of being high on
-each trait, P(high) = Φ((score − class median) / SEM_trait), where SEM_trait = SD × √(1 − test-retest r)
-from the official TIPI-J paper (0.99–1.45 points; `NORMS` / `SEM` in `roster.py`); a student exactly at the
-median gets 0.5. Each table also shows `expected~xx%` (expected standard score) and
-`risk(tier3)=yy%` (chance the table really fails a main rule), computed with a Poisson-binomial model that
-assumes independence, and the seat search minimises that risk.
+**測定の不確かさ：** 2 項目の尺度はノイズが大きいため、各学生について各特性が高い確率を求める。
+P(high) = Φ((score − class median) / SEM_trait) であり、SEM_trait = SD × √(1 − test-retest r) は
+TIPI-J の公式論文の値から求める（0.99〜1.45 点。`roster.py` の `NORMS` / `SEM`）。ちょうど中央値にいる学生は
+0.5 となる。各机には `expected~xx%`（基準スコアの期待値）と `risk(tier3)=yy%`（その机が実際に主要なルールに
+不合格となる確率）も表示する。これらは独立性を仮定したポアソン二項モデルで計算し、座席の探索はこのリスクを最小化する。
 
-Limitations to state in the thesis: changing seats needs the **teacher's OK**; TIPI-J has only two items per
-trait, so its reliability is low and students near the class median are effectively unknown on that trait;
-"high" is relative to the class median, so it depends on who is in the class; the probabilities assume
-independence; there is **no evidence for pairwise personality compatibility**, and personality-composition effects on team outcomes are **small** in meta-analyses; with only a few lessons per phase the CI is wide (the tool prints a caution with fewer than 2
-lessons per phase), and lesson content differs between lessons (the control section is there to absorb that).
+卒業論文で述べるべき制約：席替えには**教員の了承**が必要である。TIPI-J は特性ごとに2項目しかないため
+信頼性が低く、クラスの中央値に近い学生はその特性について実質的に不明である。
+「高い」はクラスの中央値に対する相対値なので、クラスの構成員に依存する。確率は独立性を仮定している。
+**性格のペアの相性を支持するエビデンスはなく**、メタ分析ではチームの成果に対する性格構成の効果は**小さい**。フェーズあたりの授業数が少ないと CI は広くなる（フェーズあたりの授業が 2 回未満の場合、ツールは注意を表示する）。
+また授業内容は授業ごとに異なる（対照群セクションはそれを吸収するためにある）。
 
-## Usage (Stage 1: single-person webcam self-test)
+## 使い方（Stage 1：1人・Webカメラでのセルフテスト）
 
-**Calibrate and track live** (webcam 0):
+**キャリブレーションとライブ追跡**（Webカメラ 0）：
 
 ```powershell
 .\.venv\Scripts\python -m attention.live
 ```
 
-Two calibration steps: look at the screen and press SPACE (3 s), then look down at the desk and press SPACE
-(3 s). The calibration is saved to `runs/calibration.json`. Press `q` to stop. Each frame is logged to
-`runs/session_<time>.csv` (`t,state,expected,yaw,pitch,roll,ear`).
+キャリブレーションは2段階である：スクリーンを見て SPACE を押し（3 s）、次に机の上を見下ろして SPACE を押す
+（3 s）。キャリブレーションは `runs/calibration.json` に保存される。`q` で停止する。各フレームは
+`runs/session_<time>.csv`（`t,state,expected,yaw,pitch,roll,ear`）に記録される。
 
-**Scripted self-test** (ground truth without other people): this follows on-screen instructions
-(look at the screen, look at the teacher position, look to the side, look down, close your eyes, leave),
-beeps on each step change, and prints accuracy and a confusion matrix at the end:
+**スクリプト化されたセルフテスト**（他の人なしで正解データを得る）：画面上の指示
+（スクリーンを見る、教員の位置を見る、横を見る、下を見る、目を閉じる、席を離れる）に従い、
+ステップが変わるたびにビープ音を鳴らし、最後に正解率と混同行列を表示する：
 
 ```powershell
 .\.venv\Scripts\python -m attention.live --protocol
-.\.venv\Scripts\python -m attention.live --protocol --calibration runs/calibration.json   # reuse calibration
+.\.venv\Scripts\python -m attention.live --protocol --calibration runs/calibration.json   # キャリブレーションを再利用
 ```
 
-**Record while tracking**: add `--record` to save the raw video (no overlay) as `runs/session_<time>.mp4`
-next to the CSV, plus `runs/session_<time>.protocol.json` (frame times, calibration windows, protocol steps
-and start time). `--resolution 1920x1080` asks the camera for that size and prints what it actually gives.
+**追跡しながら録画**：`--record` を付けると、生の映像（オーバーレイなし）を CSV の隣に `runs/session_<time>.mp4`
+として保存し、さらに `runs/session_<time>.protocol.json`（フレーム時刻、キャリブレーションの時間帯、プロトコルの
+ステップ、開始時刻）も保存する。`--resolution 1920x1080` はカメラにそのサイズを要求し、実際に得られたサイズを表示する。
 
-**Offline replay of a recording**: the matching `.protocol.json` is picked up automatically. It fills the
-`expected` column from the protocol timing, and if `--calibration` is not given, it recalibrates from the
-recorded screen/desk poses. The output is `<video>.replay.csv`.
+**録画のオフライン再生**：対応する `.protocol.json` は自動で読み込まれる。プロトコルのタイミングから
+`expected` 列を埋め、`--calibration` が指定されていなければ、録画されたスクリーン／机を見る姿勢から
+キャリブレーションをやり直す。出力は `<video>.replay.csv` である。
 
 ```powershell
 .\.venv\Scripts\python -m attention.live --source runs/session_xxx.mp4 --no-display
 .\.venv\Scripts\python -m attention.live --source runs/session_xxx.mp4 --no-display --thresholds runs/thresholds.json
 ```
 
-**Any other video** (no timing JSON): pass a calibration made with the webcam:
+**その他の動画**（タイミング JSON なし）：Webカメラで作成したキャリブレーションを渡す：
 
 ```powershell
 .\.venv\Scripts\python -m attention.live --source recording.mp4 --calibration runs/calibration.json --no-display
 ```
 
-## Recording side-view samples in the classroom
+## 教室での側面視点サンプルの録画
 
-The classroom camera sits at the **back** of the room on the back cabinet, so students are seen from the
-side and from behind. The close-up webcam results do not transfer to that view, so record realistic footage
-of yourself first. Do it alone, in the empty classroom:
+教室のカメラは教室**後方**の後方キャビネットの上にあるため、学生は横と後ろから写る。至近距離の Webカメラでの
+結果はこの視点には当てはまらないので、まず自分自身を写した現実的な映像を録画する。空いている教室で、1人で行うこと：
 
-1. Put the camera where the real one will go: on top of the back cabinet (~1.8 m), aimed at the front.
-   Record from the C220's `stream1` (2560×1440); a phone recording at 1x (at least 1080p) from the same spot
-   is the fallback. The session video **is saved**, so only you may be in view.
-   **Quick back-view check (5 min):** sit in a middle seat and a front seat; in each, spend ~10 s each on:
-   looking at the board/teacher, looking at the laptop, head down, using the phone, **standing up, turning
-   around** toward the back, and **sitting still vs fidgeting** (for the activity threshold). For the
-   sub-labels add: **writing on paper** (10 s, notebook on the desk), **head on the arms** (60 s, the sleep
-   pose), **typing** on the laptop (20 s), and **hands off the keyboard, leaning back, watching the screen**
-   (2+ min, for `laptop_passive`). Note the order, then run
-   `.\.venv\Scripts\python -m attention.sideview.demo <video>` to see the keypoints.
-2. Sit at a seat, and run one session per seat (2–3 seats: near, middle, far/back):
+1. 本番のカメラを置く場所、つまり後方キャビネットの上（約1.8 m）にカメラを置き、前方に向ける。
+   C220 の `stream1`（2560×1440）から録画する。代替として、同じ場所からスマートフォンで 1x（1080p 以上）で録画してもよい。
+   このセッションの映像は**保存される**ので、写ってよいのは自分だけである。
+   **後方視点の簡易チェック（5 分）：** 中央の席と前方の席に座り、それぞれで次の動作を約 10 s ずつ行う：
+   黒板／教員を見る、ノートPCを見る、頭を下げる、スマートフォンを使う、**立ち上がる、後方へ
+   振り返る**、**じっと座る vs そわそわする**（活動量の閾値用）。サブラベル用に次も加える：**紙に筆記する**
+   （10 s、机の上にノート）、**腕に頭を乗せる**（60 s、睡眠姿勢）、ノートPCで**タイピングする**（20 s）、
+   **キーボードから手を離し、後ろにもたれて画面を見る**（2 分以上、`laptop_passive` 用）。順番をメモしておき、
+   `.\.venv\Scripts\python -m attention.sideview.demo <video>` を実行してキーポイントを確認する。
+2. 席に座り、席ごとに1セッションを行う（2〜3 席：近い、中央、遠い／後方）：
 
    ```powershell
-   # the C220 (camera login and IP from the Tapo app)
+   # C220（カメラのログイン情報と IP は Tapo アプリで確認）
    .\.venv\Scripts\python -m attention.live --record-only --protocol --source rtsp://user:pass@<camera-ip>:554/stream1 --start-delay 15
-   # fallback: a USB/phone camera as device 1
+   # 代替：USB カメラ／スマートフォンのカメラをデバイス 1 として使う
    .\.venv\Scripts\python -m attention.live --record-only --protocol --source 1 --resolution 1920x1080 --start-delay 15
    ```
 
-   `--record-only` skips the face model (it often fails from the side). It just shows the calibration and
-   protocol prompts and records. Press SPACE **once** at the laptop, then you have 15 s (`--start-delay`) to
-   sit down. After that everything runs by itself: a beep starts the "look at the screen" hold (3 s), a beep
-   switches to "look down at the desk" (3 s after a 3 s pause), and the protocol then starts, beeping on each
-   step. Keep the laptop's screen visible from the seat so you can read the instructions, or learn the
-   step order (README "Scripted self-test") and follow the beeps.
-3. You get `runs/session_<time>.mp4` + `.protocol.json` per seat. Write down which seat each one was.
-   These files can later be replayed through any model (face model, body pose, head pose) with ground truth.
+   `--record-only` は顔モデルを使わない（横からだと失敗することが多い）。キャリブレーションとプロトコルの指示を
+   表示して録画するだけである。ノートPCのところで SPACE を **1回**押すと、15 s（`--start-delay`）の間に
+   席に着ける。その後はすべて自動で進む：ビープ音で「スクリーンを見る」保持（3 s）が始まり、ビープ音で
+   「机の上を見下ろす」に切り替わり（3 s の休止の後に 3 s）、続いてプロトコルが始まり、ステップごとにビープ音が鳴る。
+   指示を読めるよう席からノートPCの画面が見えるようにしておくか、ステップの順番（README「スクリプト化されたセルフテスト」）を
+   覚えてビープ音に従う。
+3. 席ごとに `runs/session_<time>.mp4` + `.protocol.json` が得られる。それぞれがどの席だったかを書き留めておく。
+   これらのファイルは後で、正解データ付きで任意のモデル（顔モデル、身体の骨格推定、頭部姿勢）に通して再生できる。
 
-**Report plot** (state timeline + rolling attention %):
+**レポートのグラフ**（状態のタイムライン＋注意 % の移動平均）：
 
 ```powershell
 .\.venv\Scripts\python -m attention.report runs/session_xxx.csv --window 10
 ```
 
-**Tests:** `.\.venv\Scripts\python -m pytest`
+**テスト：** `.\.venv\Scripts\python -m pytest`
 
-## Layout
+## ファイル構成
 
-- `attention/features.py`: head pose (from the MediaPipe transform matrix) and eye aspect ratio
-- `attention/classifier.py`: two-pose calibration and rule-based state classifier
-- `attention/evaluation.py`: scripted protocol, time-weighted state shares, accuracy and confusion matrix
-- `attention/live.py`: webcam/video runner with overlay, CSV logging, recording and replay
-- `attention/recording.py`: recording metadata (frame times, calibration windows, protocol timing)
-- `attention/report.py`: matplotlib report
-- `attention/sideview/`: YOLO11 pose keypoints + desk objects (`detect.py`), head features that work in
-  profile (`features.py`), per-seat calibrated classifier (`classify.py`), visual check (`demo.py`)
-- `attention/classlevel/label.py`: calibration-free per-person label (`ClassThresholds`, `label_person`),
-  front or back camera view
-- `attention/classlevel/behaviour.py`: per-person behaviour flags (standing, turned around, head
-  height), facing target (front / laptop / other) and activity from keypoints
-- `attention/classlevel/episodes.py`: time-based sub-labels per person (writing motion check, resting,
-  laptop active/passive)
-- `attention/classlevel/aggregate.py`: per-frame counts and per-window shares (class, per seat, per group,
-  per-seat behaviour), CSV read/write
-- `attention/classlevel/run.py`: class-level runner (video file, webcam or `rtsp://` stream)
-- `attention/classlevel/report.py`: class-level plot with lesson events, per-phase table; per-student heatmap and table
-- `attention/classlevel/history.py`: local lesson history (one row per lesson) and trend plot
-- `attention/classlevel/summary.py`: fact sheet, Japanese template, local Ollama rewrite with checks and fallback
-- `attention/classlevel/seats.py`: seat map (JSON), one-to-one head→seat matching, consenting names CSV
-- `attention/classlevel/seatmap.py`: click tool to make the seat map (`--auto` pre-fill)
-- `attention/classlevel/roster.py`, `seating.py`: consenting TIPI-J (Big Five) roster and trait-balanced / random seating
-- `attention/classlevel/compare.py`: seating experiment, before/after per group and student, DiD + bootstrap CI
+- `attention/features.py`：頭部姿勢（MediaPipe の変換行列から）と目のアスペクト比
+- `attention/classifier.py`：2姿勢によるキャリブレーションとルールベースの状態分類器
+- `attention/evaluation.py`：スクリプト化されたプロトコル、時間で重み付けした状態の割合、正解率と混同行列
+- `attention/live.py`：オーバーレイ、CSV 記録、録画、再生を備えた Webカメラ／動画の実行スクリプト
+- `attention/recording.py`：録画のメタデータ（フレーム時刻、キャリブレーションの時間帯、プロトコルのタイミング）
+- `attention/report.py`：matplotlib によるレポート
+- `attention/sideview/`：YOLO11 の骨格推定キーポイント＋机上の物体（`detect.py`）、横顔でも使える頭部特徴量
+  （`features.py`）、座席ごとにキャリブレーションする分類器（`classify.py`）、目視確認（`demo.py`）
+- `attention/classlevel/label.py`：キャリブレーション不要の個人ごとのラベル（`ClassThresholds`、`label_person`）、
+  前方または後方のカメラ視点に対応
+- `attention/classlevel/behaviour.py`：キーポイントから得る個人ごとの行動フラグ（起立、振り返り、頭の
+  高さ）、向きの対象（前方／ノートPC／その他）、活動量
+- `attention/classlevel/episodes.py`：個人ごとの時間に基づくサブラベル（筆記の動きのチェック、resting、
+  ノートPCの active/passive）
+- `attention/classlevel/aggregate.py`：フレームごとのカウントとウィンドウごとの割合（クラス、座席ごと、グループごと、
+  座席ごとの行動）、CSV の読み書き
+- `attention/classlevel/run.py`：クラス単位の実行スクリプト（動画ファイル、Webカメラ、または `rtsp://` ストリーム）
+- `attention/classlevel/report.py`：授業イベント付きのクラス単位のグラフ、フェーズごとの表、学生ごとのヒートマップと表
+- `attention/classlevel/history.py`：ローカルの授業履歴（授業ごとに1行）と推移グラフ
+- `attention/classlevel/summary.py`：ファクトシート、日本語テンプレート、チェックとフォールバック付きのローカル Ollama による書き換え
+- `attention/classlevel/seats.py`：座席マップ（JSON）、頭→座席の1対1の対応づけ、同意した学生の名前 CSV
+- `attention/classlevel/seatmap.py`：座席マップを作成するクリックツール（`--auto` で事前入力）
+- `attention/classlevel/roster.py`、`seating.py`：同意した学生の TIPI-J（Big Five）名簿と、特性のバランスを取った座席配置／ランダムな座席配置
+- `attention/classlevel/compare.py`：座席配置実験、グループごと・学生ごとの事前／事後比較、DiD + ブートストラップ CI
 
-## Roadmap
+## ロードマップ
 
-1. **Stage 1** (done): one person, webcam, head pose + eyes, scripted self-test.
-2. **Stage 2** (current): class-level atmosphere AND per-student attention (by seat, consenting students
-   only) with 1 camera (Tapo C220 on the back cabinet, `--view back`): calibration-free labels from body keypoints,
-   per-window shares, per-seat heatmap, per-seat participation (low movement + facing laptop or
-   front), standing, turned around, posture, activity, lesson-event report.
-3. **Stage 3** (next; the C220 is set up and its stream verified, 2026-12-14): tune the class-level thresholds on self-recorded sessions from the back-cabinet view
-   (sit in near/far seats, follow a known schedule), and evaluate on public datasets (SCB-Dataset).
-4. **Stage 4**: classroom trial (after teacher/school approval and student consent, with opt-out).
-   Align with lesson events, post-lesson report, validate against quizzes or self-reports.
-5. **Stage 5**: improve per-student accuracy for volunteers (per-seat calibration from
-   `attention/sideview/classify.py`, more cameras if back-row seats are too small), if approved.
-6. **Seating experiment**: Big Five (TIPI-J, self-reported) seat change in treatment tables vs random in control
-   tables, measured before/after with `attention.classlevel.compare` (needs the teacher's OK).
-7. **AI daily summary** (implemented, local only): a trustworthy Japanese summary of each lesson from the
-   computed numbers (never the video), checked automatically, with a template fallback. See
-   `docs/ai-daily-summary.md`; the model comparison for the thesis is still to do.
+1. **Stage 1**（完了）：1人、Webカメラ、頭部姿勢＋目、スクリプト化されたセルフテスト。
+2. **Stage 2**（現在）：カメラ1台（後方キャビネット上の Tapo C220、`--view back`）による、クラス単位の雰囲気と
+   学生ごとの注意（座席単位、同意した学生のみ）：身体のキーポイントからのキャリブレーション不要のラベル、
+   ウィンドウごとの割合、座席ごとのヒートマップ、座席ごとの参加（動きが少ない＋ノートPCまたは前方を
+   向いている）、起立、振り返り、姿勢、活動量、授業イベント付きレポート。
+3. **Stage 3**（次の段階。C220 は設置済みでストリームも確認済み、2026-12-14）：後方キャビネットの視点から自分で録画したセッション
+   （近い席と遠い席に座り、決まったスケジュールに従う）でクラス単位の閾値を調整し、公開データセット（SCB-Dataset）で評価する。
+4. **Stage 4**：教室での試行（教員と学校の承認、および学生の同意を得た上で、参加拒否も可能とする）。
+   授業イベントとの対応づけ、授業後のレポート、小テストや自己報告との照合による妥当性検証。
+5. **Stage 5**：承認されれば、希望者を対象に学生ごとの精度を改善する（`attention/sideview/classify.py` による
+   座席ごとのキャリブレーション、後方の席が小さすぎる場合はカメラを追加）。
+6. **座席配置実験**：処置群の机では Big Five（TIPI-J、自己報告）に基づく席替え、対照群の机では
+   ランダムな席替えを行い、`attention.classlevel.compare` で事前／事後を測定する（教員の了承が必要）。
+7. **AI 日次サマリー**（実装済み、ローカルのみ）：計算した数値（映像は決して使わない）から、各授業の信頼できる
+   日本語サマリーを作成し、自動でチェックし、テンプレートによるフォールバックを備える。
+   `docs/ai-daily-summary.md` を参照。卒業論文用のモデル比較はまだ行っていない。

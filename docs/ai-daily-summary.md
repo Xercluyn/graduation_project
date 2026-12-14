@@ -1,91 +1,90 @@
-# AI daily class summary
+# AIによる授業の日次要約
 
-Status: **being implemented** (`attention/classlevel/summary.py`, 2026-12-09). Everything runs on the
-classroom laptop: the template backend always works, the AI rewrite uses a local Ollama model, and no paid or
-cloud API is used. Results stay on the laptop; nothing is uploaded.
+状況: **実装中** (`attention/classlevel/summary.py`、2026-12-09)。すべての処理は教室のノートPC上で動作する。
+テンプレートのバックエンドは常に動作し、AIによる書き直しにはローカルのOllamaモデルを使い、有料APIやクラウドAPIは
+一切使わない。結果はノートPCに残り、何もアップロードしない。
 
-## Goal
+## 目的
 
-After each lesson, produce a short **Japanese** summary of that day's class (atmosphere, attention,
-participation, notable moments, group highlights) that the teacher can **trust**.
+各授業の後に、その日のクラスの様子 (雰囲気、注意、参加、注目すべき場面、グループごとの特徴) を短い**日本語**の要約に
+まとめ、教師が**信頼できる**ものにする。
 
-## Core principle: the AI never sees the video
+## 基本原則: AIは映像を見ない
 
-The summary is written from the numbers the pipeline already computes (the class / seat / behaviour CSVs),
-never from video frames. Only numbers, the lesson-event labels you typed and **group letters** (A, B, ...) are
-sent to the model: never names, seat IDs or student IDs.
+要約は、パイプラインがすでに計算している数値 (クラス / 座席 / 行動のCSV) から作成し、映像フレームからは決して作成しない。
+モデルに送るのは数値、入力した授業イベントのラベル、**グループ記号** (A、B、...) のみであり、氏名、座席ID、生徒IDは
+決して送らない。
 
-## Pipeline
+## パイプライン
 
-1. **Fact sheet (code, deterministic).** Computed locally from the lesson CSVs:
-   - lesson length and how much of it could be judged (coverage)
-   - overall attention % and participation %
-   - biggest drop and biggest peak (time, size); with lesson events the drop is measured only inside a
-     phase (5-minute bins restart at each phase start, tails shorter than half a bin are ignored), so a
-     planned change of activity is never reported as a drop
-   - attention/participation per lesson phase (from the events file, if any)
-   - groups (by letter) with the highest and lowest attention
-   - change against the mean of earlier lessons (local history)
-   - limitations to state (e.g. thresholds not tuned yet, low coverage)
-2. **Template summary (code, deterministic) — the trusted core.** A one-sentence headline (attention
-   level, and the change against past lessons when there is a history), then each finding as a fixed
-   Japanese sentence, grouped into short paragraphs (overall / time course and phases / groups / caveats).
-   This version is always 100% faithful to the data and is always available.
-3. **AI rewrite (optional).** A model reorganises the template: its own one-sentence headline with the most
-   important finding, then 2-4 short paragraphs; it may merge and reorder sentences and drop redundant
-   wording. It may **not** add findings, causes, advice or evaluations.
-4. **Automatic checks** on the AI version. It is accepted only if:
-   - every number and group letter exactly matches the template / fact sheet;
-   - direction words (上昇 / 低下 / 増加 / 減少 …) match the sign of the underlying change;
-   - no causal language (〜ので, 〜ため, なぜなら, 原因 …) and no claims outside the findings;
-   - no evaluative words (良好, 悪い, 問題, 優秀, 不十分, 素晴らしい, 心配);
-   - no finding is missing, including every phase label and every caveat (untuned thresholds, laptop time);
-   - the first line is a one-sentence headline followed by the body.
-   On failure: retry once, then **fall back to the template**. An unchecked AI sentence is never shown.
-5. **Output.** The report shows the summary next to the findings table, labelled
-   "AI-written, numbers verified" (or "template" on fallback). The summary is saved together with the fact
-   sheet, the model name and the check result, so every statement can be traced.
+1. **ファクトシート (コード、決定的)。** 授業のCSVからローカルで計算する:
+   - 授業の長さと、そのうち判定できた割合 (カバー率)
+   - 全体の注意率 (%) と参加率 (%)
+   - 最大の低下と最大のピーク (時刻、大きさ)。授業イベントがある場合、低下はフェーズの内側でのみ測る
+     (5分間のビンは各フェーズの開始時点でリセットされ、ビンの半分より短い末尾は無視する)。これにより、計画された
+     活動の切り替えが低下として報告されることはない
+   - 授業のフェーズごとの注意/参加 (イベントファイルがある場合はそこから)
+   - 注意が最も高いグループと最も低いグループ (記号で示す)
+   - 過去の授業の平均に対する変化 (ローカル履歴)
+   - 明示すべき制約 (例: 閾値が未調整、カバー率が低い)
+2. **テンプレート要約 (コード、決定的) — 信頼できる中核。** 1文の見出し (注意の水準と、履歴がある場合は過去の授業に
+   対する変化) の後に、各所見を固定の日本語文として述べ、短い段落 (全体 / 時間経過とフェーズ / グループ / 注意事項) に
+   まとめる。この版は常にデータに100%忠実であり、常に利用できる。
+3. **AIによる書き直し (任意)。** モデルがテンプレートを再構成する。最も重要な所見を含むモデル自身の1文の見出しを書き、
+   続いて2〜4個の短い段落を書く。文の結合や並べ替え、冗長な表現の削除はしてよい。所見、原因、助言、評価を**追加しては
+   ならない**。
+4. AI版に対する**自動チェック**。次のすべてを満たす場合にのみ採用する:
+   - すべての数値とグループ記号が、テンプレート / ファクトシートと完全に一致する
+   - 方向を表す語 (上昇 / 低下 / 増加 / 減少 …) が、元の変化の符号と一致する
+   - 因果を表す表現 (〜ので、〜ため、なぜなら、原因 …) がなく、所見の範囲外の主張もない
+   - 評価的な語 (良好、悪い、問題、優秀、不十分、素晴らしい、心配) がない
+   - 欠けている所見がない (すべてのフェーズのラベルとすべての注意事項 (未調整の閾値、ノートPCの時刻) を含む)
+   - 1行目が1文の見出しで、その後に本文が続く
+   不合格の場合は1回だけ再試行し、それでも不合格なら**テンプレートにフォールバックする**。チェックを通っていないAIの文が
+   表示されることはない。
+5. **出力。** レポートでは所見の表の隣に要約を表示し、"AI-written, numbers verified" (AI作成、数値検証済み。フォールバック時は
+   "template") というラベルを付ける。要約はファクトシート、モデル名、チェック結果とともに保存されるため、すべての記述を追跡できる。
 
-## AI backend
+## AIバックエンド
 
-| Option | Cost | Privacy | Notes |
+| 選択肢 | コスト | プライバシー | 備考 |
 |---|---|---|---|
-| **Template** (`--backend template`, default) | Free | Local | Fixed wording; always works; the automatic fallback. |
-| **Local model via [Ollama](https://ollama.com)** (`--backend local --model qwen3:8b`) | Free | Nothing leaves the laptop (`127.0.0.1:11434`) | Qwen3 8B to start; compare a 14B or a newer MoE model with the evaluation below. Called with `think: false`. Never use `-cloud` model tags (they run on Ollama's servers). |
+| **テンプレート** (`--backend template`、デフォルト) | 無料 | ローカル | 文言は固定。常に動作する。自動フォールバック先。 |
+| **[Ollama](https://ollama.com) によるローカルモデル** (`--backend local --model qwen3:8b`) | 無料 | ノートPCの外に何も出ない (`127.0.0.1:11434`) | まずはQwen3 8Bを使う。14Bモデルやより新しいMoEモデルとは下記の評価で比較する。`think: false` で呼び出す。`-cloud` 付きのモデルタグは決して使わない (Ollamaのサーバ上で動作するため)。 |
 
-A paid API (e.g. Claude) and free cloud tiers are **not used**: the project keeps classroom data on the laptop.
+有料API (例: Claude) や無料のクラウド枠は**使わない**。本プロジェクトでは教室のデータをノートPC内にとどめる。
 
-## How accurate / trustworthy is it?
+## どの程度正確で信頼できるか
 
-No model is guaranteed accurate on its own. Typical failure modes, and how the design handles them:
+単独で正確さが保証されるモデルは存在しない。典型的な失敗パターンと、本設計での対処は次のとおりである:
 
-| Risk | Local model | Handled by |
+| リスク | ローカルモデル | 対処 |
 |---|---|---|
-| Wrong number | Sometimes | Number check → retry → template |
-| Wrong direction (rose vs fell) | Sometimes | Direction-word check |
-| Invented cause | Fairly common | Prompt ban + causal-word check |
-| Missing key finding | Sometimes | Completeness check |
-| Unnatural Japanese | 14B decent, 8B weaker | Not a correctness issue |
+| 数値の誤り | ときどき | 数値チェック → 再試行 → テンプレート |
+| 方向の誤り (上昇か低下か) | ときどき | 方向語チェック |
+| 原因の捏造 | かなり多い | プロンプトでの禁止 + 因果語チェック |
+| 重要な所見の欠落 | ときどき | 網羅性チェック |
+| 不自然な日本語 | 14Bはまずまず、8Bは劣る | 正確性の問題ではない |
 
-With the checks, a weaker model can only make the summary **less fluent** or trigger a fallback; it
-cannot pass a wrong figure or an invented cause to the teacher.
+チェックがあるため、性能の低いモデルが引き起こしうるのは、要約が**流暢でなくなる**ことかフォールバックの発生だけである。
+誤った数値や捏造された原因が教師に届くことはない。
 
-**The bigger accuracy risk is the measurement itself** (untuned thresholds, detection coverage), not the
-summary model. Tune thresholds on the back-cabinet self-test first.
+**正確さに関するより大きなリスクは、要約モデルではなく測定そのもの** (未調整の閾値、検出のカバー率) にある。
+まず後方キャビネットでのセルフテストで閾値を調整すること。
 
-## Evaluation (for the thesis)
+## 評価 (卒業論文用)
 
-Generate ~20–30 synthetic lessons with known facts and compare the local models (e.g. 8B vs 14B) on:
-- first-try check pass rate, and fallback rate;
-- fact accuracy and completeness (should be 100% after checks);
-- Japanese fluency (rated by a native speaker);
-- time per summary.
+事実が既知の合成授業を約20〜30件生成し、ローカルモデル (例: 8B と 14B) を次の観点で比較する:
+- 初回のチェック合格率とフォールバック率
+- 事実の正確さと網羅性 (チェック後は100%になるはず)
+- 日本語の流暢さ (ネイティブスピーカーが評価)
+- 要約1件あたりの所要時間
 
-## Code
+## コード
 
-- `attention/classlevel/summary.py`: fact sheet (`build_facts`), template sentences (`findings_from`),
-  checks (`check`), Ollama call (`ollama_chat`, stdlib only), retry + fallback (`summarise`);
-  `--backend template|local`, `--model`, `--tuned`; outputs `<lesson>.class.summary.md` +
-  `<lesson>.class.summary.json`.
-- `tests/classlevel/test_phases_history_summary.py`: facts, template wording, each check (numbers, direction,
-  causal words, completeness, group letters), retry and fallback with a fake model (no network).
+- `attention/classlevel/summary.py`: ファクトシート (`build_facts`)、テンプレート文 (`findings_from`)、
+  チェック (`check`)、Ollamaの呼び出し (`ollama_chat`、標準ライブラリのみ)、再試行 + フォールバック (`summarise`)。
+  `--backend template|local`、`--model`、`--tuned`。出力は `<lesson>.class.summary.md` +
+  `<lesson>.class.summary.json`。
+- `tests/classlevel/test_phases_history_summary.py`: ファクト、テンプレートの文言、各チェック (数値、方向、
+  因果語、網羅性、グループ記号)、偽のモデルを用いた再試行とフォールバック (ネットワーク不要)。

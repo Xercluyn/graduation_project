@@ -1,37 +1,37 @@
-# Architecture: TIPI-J web system and the classroom program
+# アーキテクチャ: TIPI-J Webシステムと教室側プログラム
 
-Two separate systems with one small, one-way hand-over.
+2つの独立したシステムであり、両者の間では小さな一方向の受け渡しが1回だけ行われる。
 
 ```
-Friend's web system (Python, server)                 Classroom laptop (this program, offline)
-- TIPI-J form (official wording), consent/opt-out     - camera -> keypoints -> labels (no frames stored)
-- real school ID -> pseudonym; real IDs stay here     - class / group / phase results, AI summary
-- one-time grouping: imports attention.classlevel     - before/after experiment analysis
-  .roster + .seating (no rewrite)                     - lesson history and reports, kept locally
-        |  groups.json (once, by file: USB/download)
-        +--------------------------------------------> laptop
+友人のWebシステム (Python, サーバ)                   教室のノートPC (本プログラム, オフライン)
+- TIPI-Jフォーム (公式文言), 同意/オプトアウト       - カメラ -> キーポイント -> ラベル (フレームは保存しない)
+- 実際の学籍番号 -> 仮名ID; 実IDはここに残る         - クラス / グループ / フェーズ別の結果, AI要約
+- 1回限りのグループ分け: attention.classlevel        - 前後比較実験の分析
+  .roster + .seating をインポート (書き換えなし)     - 授業履歴とレポート, ローカルに保存
+        |  groups.json (1回のみ, ファイルで: USB/ダウンロード)
+        +--------------------------------------------> ノートPC
 ```
 
-## Roles
+## 役割
 
-| Web system (friend, Python back end) | Classroom laptop (this program) |
+| Webシステム (友人担当、Pythonバックエンド) | 教室のノートPC (本プログラム) |
 |---|---|
-| TIPI-J questionnaire (official 小塩研究室 wording) and consent / opt-out | Camera capture over RTSP, keypoints, attention labels |
-| Student types their real school ID; the server maps it to a pseudonym (`s017`) | Works only with pseudonyms and group letters |
-| Stores trait scores; they never leave the server | Never receives trait scores or probabilities |
-| Runs the **one-time** grouping with our library (`roster.py`, `seating.py`) | Seat map (`seatmap.py`): group letters = physical tables |
-| Exports `groups.json` once | Class, group and phase results, local history, AI summary (local model) |
-| — | Experiment analysis: `compare.py`, `validate.py --groups` |
+| TIPI-J質問紙 (小塩研究室の公式文言) と同意 / オプトアウト | RTSPによるカメラ映像の取得、キーポイント、注意ラベル |
+| 生徒は実際の学籍番号を入力し、サーバがそれを仮名ID (`s017`) に対応付ける | 仮名IDとグループ記号のみを扱う |
+| 特性スコアを保存する。特性スコアがサーバの外に出ることはない | 特性スコアや確率を受け取ることはない |
+| 本リポジトリのライブラリ (`roster.py`、`seating.py`) で**1回限りの**グループ分けを実行する | 座席マップ (`seatmap.py`): グループ記号 = 物理的な机 |
+| `groups.json` を1回だけエクスポートする | クラス・グループ・フェーズ別の結果、ローカル履歴、AI要約 (ローカルモデル) |
+| — | 実験分析: `compare.py`、`validate.py --groups` |
 
-## Data flow
+## データの流れ
 
-- **One way, once:** web → laptop, as a file (download, then copy by USB). The laptop never connects to the
-  server and the server cannot reach the laptop (it sits on a phone hotspot).
-- **Results stay on the laptop.** No lesson result, summary or video is uploaded. Frames are never stored.
-- The layout is made **once** (treatment section by the Big Five rules, control section random). There is
-  no repeated re-sorting of students by personality.
+- **一方向かつ1回のみ:** Web → ノートPCの方向に、ファイルとして渡す (ダウンロードしてからUSBでコピーする)。ノートPCが
+  サーバに接続することはなく、サーバからもノートPCには到達できない (ノートPCはスマートフォンのテザリングに接続している)。
+- **結果はノートPCに残る。** 授業の結果、要約、映像はいずれもアップロードしない。フレームは一切保存しない。
+- 配置は**1回だけ**作成する (処置群セクションはビッグファイブのルールに基づき、対照群セクションはランダム)。性格に基づいて
+  生徒を何度も並べ替えることはしない。
 
-## `groups.json` contract
+## `groups.json` の仕様
 
 ```json
 {
@@ -47,67 +47,67 @@ Friend's web system (Python, server)                 Classroom laptop (this prog
 }
 ```
 
-| Field | Meaning |
+| フィールド | 意味 |
 |---|---|
-| `standard` | Grouping standard version (`seating.STANDARD_VERSION`) |
-| `layout_id`, `created` | Identify this layout; the history marks where the layout changed |
-| group key | Group letter = the seat-map letter of that table group (`seatmap.py`, one letter per group) |
-| `section` | `treatment` (Big Five rules) or `control` (random) |
-| `size` | Number of members |
-| `score` | Agreement with the standard, 0..1 (not a success probability) |
-| `tier` | 1 all rules pass, 2 rules 1-3 pass, 3 avoid |
-| `expected` | Expected score 0..1, taking TIPI-J measurement error into account |
-| `risk_tier3` | Probability the group really fails rule 1, 2 or 3 |
-| `members` | Exactly `{seat, student_id}` per member; `student_id` is the pseudonym |
+| `standard` | グループ分け基準のバージョン (`seating.STANDARD_VERSION`) |
+| `layout_id`、`created` | この配置を識別する。履歴には配置が変わった時点が記録される |
+| グループのキー | グループ記号 = その机グループの座席マップ上の記号 (`seatmap.py`、1グループにつき1文字) |
+| `section` | `treatment` (ビッグファイブのルール) または `control` (ランダム) |
+| `size` | メンバー数 |
+| `score` | 基準との一致度、0..1 (成功確率ではない) |
+| `tier` | 1 = 全ルールを満たす、2 = ルール1-3を満たす、3 = 避けるべき |
+| `expected` | TIPI-Jの測定誤差を考慮した期待スコア 0..1 |
+| `risk_tier3` | そのグループが実際にはルール1、2、3のいずれかを満たさない確率 |
+| `members` | メンバーごとに厳密に `{seat, student_id}` のみ。`student_id` は仮名ID |
 
-Rules checked by `seating.validate_groups` (used by `write_groups_json` / `load_groups_json`):
-every seat's letter equals its group key, no seat or student listed twice, `size` = number of members,
-numbers in range, and **no other keys** (so trait data cannot slip in).
+`seating.validate_groups` (`write_groups_json` / `load_groups_json` から使われる) が検査するルール:
+各座席の記号がそのグループのキーと一致すること、同じ座席や生徒が2回以上現れないこと、`size` = メンバー数であること、
+数値が範囲内であること、そして**それ以外のキーが存在しないこと** (これにより特性データが紛れ込むことを防ぐ)。
 
-**Pseudonyms:** students type their real school ID in the web form. The server replaces it with a
-pseudonym before export. The real ID ↔ pseudonym list stays **only on the server**.
+**仮名ID:** 生徒はWebフォームに実際の学籍番号を入力する。サーバはエクスポート前にそれを
+仮名IDに置き換える。実ID ↔ 仮名IDの対応表は**サーバ上にのみ**保持される。
 
-## Using the library from the web back end
+## Webバックエンドからのライブラリの利用
 
-The grouping code uses only the Python standard library, so the back end installs the repo without the CV
-stack (the `cv` extra is for the classroom laptop):
+グループ分けのコードはPython標準ライブラリのみを使うため、バックエンドはCV関連の依存パッケージなしで本リポジトリを
+インストールできる (`cv` extraは教室のノートPC用である):
 
 ```
-pip install "attention @ git+<repo-url>"          # web back end: no dependencies
-pip install -e ".[cv,dev]"                         # classroom laptop
+pip install "attention @ git+<repo-url>"          # Webバックエンド: 依存関係なし
+pip install -e ".[cv,dev]"                         # 教室のノートPC
 ```
 
 ```python
 from attention.classlevel.roster import load_roster
 from attention.classlevel.seating import assign, export_groups, write_groups_json
 
-students = load_roster("students.csv")          # student_id (pseudonym), consent, tipi1..tipi10
+students = load_roster("students.csv")          # student_id (仮名ID), consent, tipi1..tipi10
 treat = [s for s in students if s.student_id in treatment_ids]
 ctrl = [s for s in students if s.student_id in control_ids]
-seats_t = ["A1", "A2", "A3", "A4", "A5", "B1", ...]   # seat ids of groups A-D (from the seat map)
-seats_c = ["E1", "E2", ...]                           # seat ids of groups E-H
+seats_t = ["A1", "A2", "A3", "A4", "A5", "B1", ...]   # グループA-Dの座席ID (座席マップから)
+seats_c = ["E1", "E2", ...]                           # グループE-Hの座席ID
 
 assignment = {**assign(treat, seats_t, "traits", seed=0), **assign(ctrl, seats_c, "random", seed=1)}
 sections = {**{g: "treatment" for g in "ABCD"}, **{g: "control" for g in "EFGH"}}
 write_groups_json(export_groups(assignment, students, sections), "groups.json")
 ```
 
-Load the whole class with one `load_roster` call: "high" on a trait is relative to the class median.
-The same is available from the command line (`--groups-out` extends an existing file, so run it once per
-section):
+クラス全体を1回の `load_roster` 呼び出しで読み込むこと。ある特性が「高い」かどうかは、クラスの中央値を基準に判定される。
+同じ処理はコマンドラインからも実行できる (`--groups-out` は既存のファイルに追記するため、セクションごとに1回ずつ
+実行する):
 
 ```
 python -m attention.classlevel.seating --roster students.csv --seats seats.json --section A,B,C,D --mode traits --out t.csv --groups-out groups.json
 python -m attention.classlevel.seating --roster students.csv --seats seats.json --section E,F,G,H --mode random --seed 1 --out c.csv --groups-out groups.json
 ```
 
-## On the laptop
+## ノートPC側
 
-- `experiment.json` can point at the layout instead of listing tables and seating files:
-  `{"groups": "groups.json", "sessions": [{"seats_csv": "l1.class.seats.csv", "phase": "before"}, ...]}`.
-  Treatment/control come from `section`; seating from `members` (a session's own `seating_csv` wins,
-  e.g. for "before" lessons when students sat elsewhere).
-- `python -m attention.classlevel.compare experiment.json`: difference-in-differences per section;
-  the per-student table is skipped when no seating is known.
-- `python -m attention.classlevel.validate experiment.json --groups groups.json`: correlates each group's
-  `expected` score with its camera attention. No roster or trait data needed (`--fit` needs `--roster`).
+- `experiment.json` では、机や座席ファイルを列挙する代わりに配置ファイルを指定できる:
+  `{"groups": "groups.json", "sessions": [{"seats_csv": "l1.class.seats.csv", "phase": "before"}, ...]}`。
+  処置群/対照群は `section` から、座席は `members` から取得する (セッション自身の `seating_csv` があればそちらが優先される。
+  例えば、生徒が別の席に座っていた "before" の授業の場合)。
+- `python -m attention.classlevel.compare experiment.json`: セクションごとに差の差分析 (difference-in-differences) を行う。
+  座席が不明な場合、生徒ごとの表は省略される。
+- `python -m attention.classlevel.validate experiment.json --groups groups.json`: 各グループの
+  `expected` スコアとカメラで測った注意との相関を求める。名簿や特性データは不要である (`--fit` には `--roster` が必要)。

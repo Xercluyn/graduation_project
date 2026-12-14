@@ -1,45 +1,45 @@
-# TIPI-J System – front end (Vue 3 + Vite)
+# TIPI-J System – フロントエンド (Vue 3 + Vite)
 
-The teacher-facing web app: home (grouping), 生徒管理, TIPI-J診断, 履歴. It is a prototype: data is
-kept in the browser (localStorage) until the Python back end exists.
+教師向けのWebアプリであり、ホーム (グループ分け)、生徒管理、TIPI-J診断、履歴の各ページからなる。これはプロトタイプであり、
+Pythonバックエンドができるまでは、データをブラウザ内 (localStorage) に保持する。
 
-## Run
+## 実行
 
 ```powershell
 cd frontend_web
 npm install
 npm run dev      # http://localhost:5173
-npm test         # unit and component tests (Vitest)
-npm run build    # production build in dist/
+npm test         # 単体テストとコンポーネントテスト (Vitest)
+npm run build    # dist/ への本番ビルド
 ```
 
-On this laptop, Windows Application Control blocks the native Rollup/esbuild binaries in
-`node_modules`, so `package.json` overrides them with their WebAssembly builds (`@rollup/wasm-node`,
-`esbuild-wasm`). They are a little slower but behave the same.
+このノートPCでは、Windowsのアプリケーション制御 (Application Control) が `node_modules` 内のRollup/esbuildの
+ネイティブバイナリをブロックするため、`package.json` でそれらをWebAssembly版 (`@rollup/wasm-node`、
+`esbuild-wasm`) に置き換えている。少し遅くなるが、動作は同じである。
 
-## Layout
+## 構成
 
-| Path | What |
+| パス | 内容 |
 |---|---|
-| `src/App.vue` | Shell: sidebar + current page (kept alive, so a diagnosis in progress survives page switches) |
-| `src/store.js` | Shared reactive state and **all** actions (save/delete student, scores, grouping). The back end replaces these with API calls one by one |
-| `src/lib/tipi.js` | TIPI-J items, scale, traits (labels + colours), scoring |
-| `src/lib/grouping.js` | Group-size parsing and the temporary in-browser grouping |
-| `src/lib/storage.js`, `sampleData.js` | localStorage with validation; demo data |
-| `src/pages/*.vue` | One component per page |
-| `src/components/*.vue` | Sidebar, toast, modal, confirm dialog, groups grid, radar chart, student form |
-| `src/styles/style.css` | The global design (unchanged class names from the first version) |
-| `legacy/` | The original plain HTML/JS version, for reference; can be deleted once this one is accepted |
+| `src/App.vue` | 外枠: サイドバー + 現在のページ (keep-aliveで保持するため、診断の途中でページを切り替えても内容は失われない) |
+| `src/store.js` | 共有のリアクティブな状態と**すべての**アクション (生徒の保存/削除、スコア、グループ分け)。バックエンドの導入時に、これらを1つずつAPI呼び出しに置き換える |
+| `src/lib/tipi.js` | TIPI-Jの項目、尺度、特性 (ラベル + 色)、採点 |
+| `src/lib/grouping.js` | グループサイズの解析と、ブラウザ内での暫定的なグループ分け |
+| `src/lib/storage.js`、`sampleData.js` | 検証付きのlocalStorage、デモデータ |
+| `src/pages/*.vue` | 1ページにつき1コンポーネント |
+| `src/components/*.vue` | サイドバー、トースト、モーダル、確認ダイアログ、グループのグリッド、レーダーチャート、生徒フォーム |
+| `src/styles/style.css` | 全体のデザイン (クラス名は最初の版から変更していない) |
+| `legacy/` | 元のプレーンなHTML/JS版 (参照用)。この版が承認されれば削除してよい |
 
-Trait colours live in two places that must match: `TRAITS[].color` in `src/lib/tipi.js` and
-`.trait-E` … `.trait-O` in `src/styles/style.css`.
+特性の色は2か所で定義されており、両者を一致させる必要がある: `src/lib/tipi.js` の `TRAITS[].color` と、
+`src/styles/style.css` の `.trait-E` … `.trait-O` である。
 
-## Known gaps (back-end phase)
+## 既知の課題 (バックエンド段階)
 
-- The item and scale wording in `src/lib/tipi.js` must be checked word for word against the official
-  TIPI-J text (小塩ほか 2012) before real use.
-- Real names and trait scores are stored in the browser and shown to the teacher. The project plan keeps
-  real IDs and scores on the server and gives the classroom laptop pseudonyms only (`docs/architecture.md`).
-- Grouping here balances trait averages; the real grouping should run on the server with
-  `attention.classlevel.seating` (the evidence-based standard).
-- Logout does nothing yet (no login).
+- `src/lib/tipi.js` の項目と尺度の文言は、実際に使用する前に、公式のTIPI-Jの文面 (小塩ほか 2012) と一字一句
+  照合する必要がある。
+- 実名と特性スコアがブラウザに保存され、教師に表示されている。プロジェクトの計画では、実IDとスコアはサーバに保持し、
+  教室のノートPCには仮名IDのみを渡す (`docs/architecture.md`)。
+- ここでのグループ分けは特性の平均値を均等にするものである。本来のグループ分けは、サーバ上で
+  `attention.classlevel.seating` (エビデンスに基づく基準) を用いて実行すべきである。
+- ログアウトはまだ何もしない (ログイン機能がない)。

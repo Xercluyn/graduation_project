@@ -1,267 +1,182 @@
-# Big Five grouping standard: evidence and rules
+# Big Five に基づくグループ編成基準：エビデンスとルール
 
-## Purpose
+## 目的
 
-The seating experiment (README, "Seating experiment (Big Five / TIPI-J)") puts students into small groups
-using their self-reported Big Five trait scores (TIPI-J) in a treatment section, and compares that section
-against a randomly seated control section. This document records what the research actually supports about
-personality and group work (teamwork, communication, personal growth), and turns that into the grouping
-standard used by `attention/classlevel/seating.py` (`--mode traits`).
+座席実験（README の「座席配置実験（Big Five / TIPI-J）」節）では、処置群のクラスにおいて学生が自己報告した Big Five の特性得点（TIPI-J）を用いて学生を小グループに分け、そのクラスを無作為に着席させた対照群のクラスと比較する。本文書は、パーソナリティとグループワーク（チームワーク、コミュニケーション、個人の成長）の関係について研究が実際に何を支持しているかを記録し、それを `attention/classlevel/seating.py`（`--mode traits`）で用いるグループ編成基準へと落とし込むものである。
 
-Bottom line: **no reliable evidence says that particular personality profiles or pairs of students work
-better together.** The defensible standard is a short set of **group composition rules** taken from the
-team-composition literature on the Big Five traits. Students answer a Big Five questionnaire directly, so the
-rules apply to the same traits the research measured. Expect small effects, and measure them with the
-existing before/after comparison instead of assuming them.
+結論：**特定のパーソナリティ・プロフィールや特定の学生の組み合わせが協働に適しているという信頼できるエビデンスは存在しない。** 妥当性を主張できる基準は、Big Five 特性に関するチーム構成研究から導いた少数の**グループ構成ルール**である。学生は Big Five 質問紙に直接回答するため、これらのルールは研究で測定されたのと同じ特性に適用される。効果は小さいと見込むべきであり、効果を前提とするのではなく、既存の事前・事後比較によって測定すること。
 
-## Questionnaire: TIPI-J
+## 質問紙：TIPI-J
 
-TIPI-J is the Japanese version of the Ten Item Personality Inventory (Gosling, Rentfrow & Swann, 2003),
-developed and validated by 小塩・阿部・カトローニ (2012; translated with the original author's permission and
-back-translated). It has **10 items**, two per trait (one positively and one negatively keyed). Students answer
-"私は自分自身のことを……" for each item on a **1–7** scale: 1 全く違うと思う, 2 おおよそ違うと思う,
-3 少し違うと思う, 4 どちらでもない, 5 少しそう思う, 6 まあまあそう思う, 7 強くそう思う (paper, Appendix).
+TIPI-J は Ten Item Personality Inventory（Gosling, Rentfrow & Swann, 2003）の日本語版であり、小塩・阿部・カトローニ（2012）が開発し妥当性を検証したものである（原著者の許可を得て翻訳し、逆翻訳を行っている）。**10 項目**から成り、各特性につき 2 項目（正方向 1 項目、逆転 1 項目）である。学生は各項目について「私は自分自身のことを……」に **1–7** の尺度で回答する：1 全く違うと思う、2 おおよそ違うと思う、3 少し違うと思う、4 どちらでもない、5 少しそう思う、6 まあまあそう思う、7 強くそう思う（論文の付録）。
 
-Scoring follows the paper: "逆転項目の処理をした後で，対応する下位尺度の得点を合計し，各下位尺度得点を算出した"
-(p. 44–45). The reversed item is 8 − answer, and each trait is the **sum** of its two items, range 2–14. (The
-English TIPI averages the two items, range 1–7; with TIPI-J use the sum so the Japanese norms below apply.)
+得点化は論文に従う：「逆転項目の処理をした後で，対応する下位尺度の得点を合計し，各下位尺度得点を算出した」（p. 44–45）。逆転項目は 8 − 回答値とし、各特性は 2 項目の**合計**で、範囲は 2–14 である。（英語版 TIPI は 2 項目の平均を用い、範囲は 1–7 である。TIPI-J では下記の日本の基準値を適用できるよう合計を用いる。）
 
-| Trait | Formula |
+| 特性 | 算出式 |
 |---|---|
-| Extraversion (E, 外向性) | item 1 + (8 − item 6) |
-| Agreeableness (A, 協調性) | item 7 + (8 − item 2) |
-| Conscientiousness (C, 勤勉性) | item 3 + (8 − item 8) |
-| Neuroticism (N, 神経症傾向) | item 4 + (8 − item 9) |
-| Openness (O, 開放性) | item 5 + (8 − item 10) |
+| 外向性（Extraversion, E） | item 1 + (8 − item 6) |
+| 協調性（Agreeableness, A） | item 7 + (8 − item 2) |
+| 勤勉性（Conscientiousness, C） | item 3 + (8 − item 8) |
+| 神経症傾向（情緒不安定性）（Neuroticism, N） | item 4 + (8 − item 9) |
+| 開放性（Openness, O） | item 5 + (8 − item 10) |
 
-Official statistics from the paper (Japanese university students, mean age 19.2), used by the code
-(`NORMS` and `SEM` in `roster.py`):
+論文に掲載された公式の統計値（日本の大学生、平均年齢 19.2 歳）。コード（`roster.py` の `NORMS` と `SEM`）で使用している：
 
-| Trait | Mean (n = 902) | SD | Two-week test-retest r (n = 149) | SEM = SD × √(1 − r) |
+| 特性 | 平均（n = 902） | SD | 2 週間の再検査信頼性 r（n = 149） | SEM = SD × √(1 − r) |
 |---|---|---|---|---|
-| Extraversion | 7.83 | 2.97 | .86 | 1.11 |
-| Agreeableness | 9.48 | 2.16 | .79 | 0.99 |
-| Conscientiousness | 6.14 | 2.41 | .64 | 1.45 |
-| Neuroticism | 9.21 | 2.48 | .73 | 1.29 |
-| Openness | 8.03 | 2.48 | .84 | 0.99 |
+| 外向性 | 7.83 | 2.97 | .86 | 1.11 |
+| 協調性 | 9.48 | 2.16 | .79 | 0.99 |
+| 勤勉性 | 6.14 | 2.41 | .64 | 1.45 |
+| 神経症傾向 | 9.21 | 2.48 | .73 | 1.29 |
+| 開放性 | 8.03 | 2.48 | .84 | 0.99 |
 
-The paper also reports a small sex difference on two traits (extraversion: women 8.07, men 7.49; openness:
-women 7.79, men 8.36). The code does not use sex.
+論文では 2 つの特性について小さな性差も報告されている（外向性：女性 8.07、男性 7.49；開放性：女性 7.79、男性 8.36）。コードでは性別は使用しない。
 
-Use the **official Japanese item wording and answer labels verbatim** from the TIPI-J form published by 小塩研究室
-(https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf). Do not retranslate the English TIPI: a new
-translation would not be the validated instrument.
+小塩研究室が公開している TIPI-J の用紙（https://oshio.w.waseda.jp/wp-content/uploads/2024/04/TIPI-J.pdf）にある**公式の日本語項目文と回答ラベルをそのまま**使用すること。英語版 TIPI を独自に翻訳し直してはならない。新たな翻訳は妥当性が検証された尺度ではなくなるからである。
 
-**Terms of use.** TIPI-J is not public domain; the authors keep the rights but allow free use:
-- The original TIPI: "Anyone can use it for any purpose. No need to ask me for permission."
-  (https://gosling.psy.utexas.edu/?p=98)
-- Translations, including TIPI-J, "have been provided by their developers for research use"; the same page
-  encourages contacting the translation's developers as a courtesy before use.
-- 小塩研究室: "尺度使用時はこの論文を引用してください" (https://oshio.w.waseda.jp/?p=617) — cite 小塩ほか (2012).
+**利用条件。** TIPI-J はパブリックドメインではない。著者が権利を保持しているが、無償での利用を認めている：
+- 原版 TIPI：「Anyone can use it for any purpose. No need to ask me for permission.」
+  （https://gosling.psy.utexas.edu/?p=98）
+- TIPI-J を含む各翻訳版は「have been provided by their developers for research use」とされており、同じページでは、使用前に礼儀として翻訳版の開発者へ連絡することが推奨されている。
+- 小塩研究室：「尺度使用時はこの論文を引用してください」（https://oshio.w.waseda.jp/?p=617）— 小塩ほか (2012) を引用すること。
 
-For this project: non-commercial research use, cite the paper in the thesis and on the web form, send a short
-courtesy email to 小塩先生 (graduation research, online form, consenting students), and ask again before any
-commercial use of the web system.
+本プロジェクトにおける方針：非営利の研究目的で利用し、卒業論文とウェブフォームの両方で論文を引用する。小塩先生には礼儀として短いメール（卒業研究であること、オンラインフォームであること、同意した学生のみが対象であること）を送り、ウェブシステムを商用利用する場合は改めて許可を求める。
 
-The roster (`students.csv`) holds `student_id,consent` plus either the five trait scores
-(`extraversion,agreeableness,conscientiousness,neuroticism,openness`, each 2–14) or the ten raw answers
-(`tipi1..tipi10`, each 1–7), from which the code computes the scores. Only consenting students are kept,
-ids are pseudonyms, and scores are self-reported, never inferred from video. Students never see each other's
-scores; the teacher sees only the groups.
+名簿（`students.csv`）は `student_id,consent` に加えて、5 つの特性得点（`extraversion,agreeableness,conscientiousness,neuroticism,openness`、各 2–14）または 10 項目の素回答（`tipi1..tipi10`、各 1–7）のいずれかを保持し、後者の場合はコードが得点を算出する。同意した学生のみを残し、ID は仮名とする。得点は自己報告によるものであり、映像から推定することは決してない。学生が互いの得点を見ることはなく、教員が見るのはグループ分けの結果のみである。
 
-## How to read the evidence grades
+## エビデンス等級の読み方
 
-| Grade | Meaning |
+| 等級 | 意味 |
 |---|---|
-| **A** | Meta-analysis across many studies |
-| **B** | Single well-designed study with a reasonable sample (peer-reviewed) |
-| **C** | Small, exploratory or single-course study; simulations |
-| **D** | No empirical evidence (popular claims, blogs, compatibility charts) |
+| **A** | 多数の研究にわたるメタ分析 |
+| **B** | 妥当な標本規模を持つ、よく設計された単一研究（査読付き） |
+| **C** | 小規模・探索的・単一授業の研究、またはシミュレーション |
+| **D** | 実証的エビデンスなし（一般向けの主張、ブログ、相性表） |
 
-Numbers marked *(via secondary source)* were seen only in summaries or citing papers, not in the original
-article. Check them against the original before quoting them in the thesis.
+*（二次資料経由）* と付した数値は、要約や引用論文でのみ確認したものであり、原論文では確認していない。卒業論文で引用する前に原典と照合すること。
 
-## Findings
+## 知見
 
-| # | Claim | Grade | Sample / effect size | Limitation | Source |
+| # | 主張 | 等級 | 標本 / 効果量 | 限界 | 出典 |
 |---|---|---|---|---|---|
-| F1 | Particular pairs of personality profiles are "compatible" | **D** | No peer-reviewed study found that supports rating pairs of students for group work | Absence of evidence; popular compatibility charts only | — |
-| F2 | General personality similarity in couples relates to satisfaction | B | 248 couples | Romantic couples, not work groups | [Gaunt 2006](https://pubmed.ncbi.nlm.nih.gov/16958707/) |
-| F3 | Team **minimum agreeableness**, **mean conscientiousness** and **mean openness** predict team performance in field settings | **A** | Meta-analysis; personality effects negligible in lab settings, strong in field settings | Work teams, mostly adults | [Bell 2007](https://pubmed.ncbi.nlm.nih.gov/17484544/) |
-| F4 | Team Big Five effects are real but small; cognitive ability matters more | A | Recent meta-analysis (Qu 2024) | Only the abstract was seen | [UMN conservancy](https://conservancy.umn.edu/items/dfb944a1-f08b-448d-b984-a1dc9cc729ff) |
-| F5 | Share of high extraverts in a group has a curvilinear effect: some help, too many hurt task focus | **B** | 298 graduate students, 61 groups, 8 weeks; curvilinear result *(via secondary source)* | Graduate students; analytical tasks | [Barry & Stewart 1997](https://iro.uiowa.edu/esploro/outputs/journalArticle/Composition-Process-and-Performance-in-Self-Managed/9984380420102771) |
-| F6 | Mixed-personality groups: no effect on cohesion; helped low-GPA students | C | Software engineering course | Small; one course | [DergiPark](https://dergipark.org.tr/download/article-file/465634) |
-| F7 | Cognitive-style composition does not change team performance | C | Homogeneous, semi-homogeneous and heterogeneous teams showed no significant difference (CoSI) | Different instrument | [ResearchGate](https://www.researchgate.net/publication/46469877) |
-| F8 | **Cooperative goal structures** improve achievement and peer relationships | **A** | 148 studies, >17,000 students aged 12–15, 11 countries. Achievement ES≈.46 vs competitive, .55 vs individualistic; peer relations ES≈.48 / .42 *(via secondary source)* | Early adolescents | [Roseth et al. 2008 summary](https://sciencedaily.com/releases/2008/03/080327172216.htm) |
-| F9 | Rows reduce off-task behaviour in individual work; groups or clusters support discussion | B (review) | Review of seating studies | Mostly younger pupils | [Wannarka & Ruhl 2008 via REL](https://ies.ed.gov/ncee/edLabs/regions/central/askarel/responses/literacy-0216.asp) |
-| F10 | TIPI-J is a usable short Big Five measure in Japanese | B | 902 university students; correlations with five longer Big Five scales (e.g. extraversion r=.67–.85); two-week test-retest r=.64–.86 | Two items per trait: low internal consistency by design; the authors note weaker validity for agreeableness and neuroticism items | [小塩ほか 2012](https://doi.org/10.2132/personality.21.40) |
+| F1 | 特定のパーソナリティ・プロフィールの組み合わせは「相性が良い」 | **D** | 学生のペアをグループワークの観点から評価することを支持する査読付き研究は見つからなかった | エビデンスの不在。一般向けの相性表があるのみ | — |
+| F2 | カップルにおける全般的なパーソナリティの類似性は満足度と関連する | B | 248 組のカップル | 恋愛カップルであり、作業グループではない | [Gaunt 2006](https://pubmed.ncbi.nlm.nih.gov/16958707/) |
+| F3 | チームの**協調性の最小値**、**勤勉性の平均**、**開放性の平均**は、フィールド場面でチームのパフォーマンスを予測する | **A** | メタ分析。パーソナリティの効果は実験室場面では無視できるほど小さく、フィールド場面では強い | 職場のチームであり、大半は成人 | [Bell 2007](https://pubmed.ncbi.nlm.nih.gov/17484544/) |
+| F4 | チームレベルの Big Five の効果は実在するが小さく、認知能力のほうが重要である | A | 近年のメタ分析（Qu 2024） | 要旨のみ確認 | [UMN conservancy](https://conservancy.umn.edu/items/dfb944a1-f08b-448d-b984-a1dc9cc729ff) |
+| F5 | グループ内の高外向性者の割合は曲線的な効果を持つ：ある程度いると有益だが、多すぎると課題への集中を損なう | **B** | 大学院生 298 名、61 グループ、8 週間。曲線的な結果 *（二次資料経由）* | 大学院生。分析的課題 | [Barry & Stewart 1997](https://iro.uiowa.edu/esploro/outputs/journalArticle/Composition-Process-and-Performance-in-Self-Managed/9984380420102771) |
+| F6 | パーソナリティを混合したグループ：凝集性への効果はないが、GPA の低い学生には有益であった | C | ソフトウェア工学の授業 | 小規模。単一授業 | [DergiPark](https://dergipark.org.tr/download/article-file/465634) |
+| F7 | 認知スタイルの構成はチームのパフォーマンスを変えない | C | 同質・準同質・異質のチーム間に有意差なし（CoSI） | 異なる測定尺度 | [ResearchGate](https://www.researchgate.net/publication/46469877) |
+| F8 | **協同的な目標構造**は学業達成と仲間関係を向上させる | **A** | 148 研究、12–15 歳の生徒 17,000 名超、11 か国。学業達成の ES≈.46（競争的構造との比較）、.55（個別的構造との比較）。仲間関係の ES≈.48 / .42 *（二次資料経由）* | 青年期前期 | [Roseth et al. 2008 summary](https://sciencedaily.com/releases/2008/03/080327172216.htm) |
+| F9 | 列配置は個別作業中の課題外行動を減らし、グループ配置や島型配置は話し合いを支える | B（レビュー） | 座席配置研究のレビュー | 大半は年少の児童・生徒 | [Wannarka & Ruhl 2008 via REL](https://ies.ed.gov/ncee/edLabs/regions/central/askarel/responses/literacy-0216.asp) |
+| F10 | TIPI-J は日本語で使用可能な Big Five の短縮版尺度である | B | 大学生 902 名。より長い 5 つの Big Five 尺度との相関（例：外向性 r=.67–.85）。2 週間の再検査信頼性 r=.64–.86 | 各特性 2 項目のため、設計上、内的一貫性は低い。著者は協調性と神経症傾向の項目で妥当性がやや弱いことを指摘している | [小塩ほか 2012](https://doi.org/10.2132/personality.21.40) |
 
-## The standard (per group)
+## 基準（グループ単位）
 
-The standard is a set of rules about the composition of each group, not ratings for pairs of students.
-Rules 1–4 are applied by `seating.py --mode traits` as a cost minimised by seat swaps between groups.
-Rules 5–6 concern how the experiment is run.
+本基準は各グループの構成に関するルールの集合であり、学生のペアを評価するものではない。ルール 1–4 は `seating.py --mode traits` において、グループ間の座席交換によって最小化するコストとして適用される。ルール 5–6 は実験の実施方法に関するものである。
 
-"High" on a trait means **above the median of the consenting students in the roster** (class-relative).
-Neuroticism is stored but not used: its team-level evidence is weak.
+ある特性が「高い」とは、**名簿上の同意した学生における中央値を上回る**ことを意味する（クラス内の相対評価）。神経症傾向は保存するが使用しない。チームレベルでのエビデンスが弱いためである。
 
-| Rule | Code name | Statement | Grade | Basis | How `seating.py` implements it |
+| ルール | コード名 | 内容 | 等級 | 根拠 | `seating.py` での実装 |
 |---|---|---|---|---|---|
-| 1 | `e_mix` | **Mix extraversion.** High-extraversion members make up 1/3 to 2/3 of the group | B | F5 | Penalty grows with the distance of the high-E share outside [1/3, 2/3] |
-| 2 | `has_high_A` | **At least one high-agreeableness member** (team minimum agreeableness) | A | F3 | Large penalty if a group with n ≥ 3 has no high-A member |
-| 3 | `has_high_C` | **At least one high-conscientiousness member** (team conscientiousness) | A | F3 | Large penalty if a group with n ≥ 3 has no high-C member |
-| 4 | `o_mix` | **Mix openness** (soft; helps discussion and creative work) | C | F3 (mean openness), F6 | Balance term \|count(high O) − n/2\| |
-| 5 | — | **Pair the seat change with cooperative task structure**, and never use scores as a label | A | F8 | Not code; part of the lesson protocol |
-| 6 | — | **Expect small effects; measure, don't assume** | A | F4, F7 | The existing difference-in-differences in `compare.py` |
+| 1 | `e_mix` | **外向性を混ぜる。** 高外向性のメンバーがグループの 1/3 から 2/3 を占める | B | F5 | 高 E の割合が [1/3, 2/3] から外れる距離に応じてペナルティが増加 |
+| 2 | `has_high_A` | **高協調性のメンバーが少なくとも 1 名いる**（チームの協調性の最小値） | A | F3 | n ≥ 3 のグループに高 A のメンバーがいない場合に大きなペナルティ |
+| 3 | `has_high_C` | **高勤勉性のメンバーが少なくとも 1 名いる**（チームの勤勉性） | A | F3 | n ≥ 3 のグループに高 C のメンバーがいない場合に大きなペナルティ |
+| 4 | `o_mix` | **開放性を混ぜる**（ソフトな条件。話し合いや創造的な作業に役立つ） | C | F3（開放性の平均）、F6 | バランス項 \|count(high O) − n/2\| |
+| 5 | — | **座席変更を協同的な課題構造と組み合わせ**、得点を決してラベルとして使わない | A | F8 | コードではなく、授業手順の一部 |
+| 6 | — | **効果は小さいと見込み、前提とせずに測定する** | A | F4, F7 | `compare.py` の既存の差の差分析 |
 
-Rules 2 and 3 are a simplification of F3: Bell reports team *minimum* agreeableness and *mean*
-conscientiousness, and "at least one member above the class median" is a practical floor, not the exact
-team statistic.
+ルール 2 と 3 は F3 を簡略化したものである。Bell が報告しているのはチームの協調性の*最小値*と勤勉性の*平均*であり、「クラスの中央値を上回るメンバーが少なくとも 1 名」というのは実用上の下限であって、厳密なチーム統計量ではない。
 
-The weights are in `RUBRIC_WEIGHTS` in `seating.py` (keys `extraversion_band`, `needs_agreeable`,
-`needs_conscientious`, `openness_mix`). The hard rules (2, 3) carry the largest weights. The extraversion rule
-comes next, and openness balance is a tie-breaker.
+重みは `seating.py` の `RUBRIC_WEIGHTS`（キー `extraversion_band`、`needs_agreeable`、`needs_conscientious`、`openness_mix`）にある。ハードなルール（2、3）に最大の重みを与え、外向性のルールがそれに次ぎ、開放性のバランスは同点時の決め手として用いる。
 
-## Final standard v1.0 (decided 2026-12-07)
+## 最終基準 v1.0（2026-12-07 決定）
 
-Every group gets one of three tiers. `seating.py` prints the tier per group (`table_tier()`).
+各グループには 3 段階のいずれかの区分（Tier）が付与される。`seating.py` はグループごとに区分を出力する（`table_tier()`）。
 
-| Tier | Condition | Meaning |
+| 区分 | 条件 | 意味 |
 |---|---|---|
-| **1 — Recommended** | Rules 1, 2, 3 and 4 all pass | Best-supported composition |
-| **2 — Acceptable** | Rules 1, 2, 3 pass; openness not mixed | Fine; openness evidence is weak (grade C) |
-| **3 — Avoid** | Rule 1, 2 or 3 fails | Do not use when a better layout exists |
+| **1 — 推奨** | ルール 1、2、3、4 をすべて満たす | 最もよく支持された構成 |
+| **2 — 許容** | ルール 1、2、3 を満たすが、開放性が混ざっていない | 問題なし。開放性のエビデンスは弱い（等級 C） |
+| **3 — 回避** | ルール 1、2、3 のいずれかを満たさない | より良い配置がある場合は使用しない |
 
-A **layout meets the standard** when every group is Tier 1 or 2.
+**配置が基準を満たす**とは、すべてのグループが区分 1 または 2 であることをいう。
 
-Allowed number of high-extraversion members (rule 1, between n/3 and 2n/3):
+高外向性メンバーの許容人数（ルール 1、n/3 以上 2n/3 以下）：
 
-| Group size n | 3 | 4 | 5 | 6 |
+| グループの人数 n | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|
-| Allowed high E | 1–2 | 2 | 2–3 | 2–4 |
+| 許容される高 E の人数 | 1–2 | 2 | 2–3 | 2–4 |
 
-Rules 2–3 apply to groups of 3 or more; rule 4 needs at least one high-O and one not-high-O member.
+ルール 2–3 は 3 名以上のグループに適用する。ルール 4 には高 O のメンバーと高 O でないメンバーがそれぞれ少なくとも 1 名必要である。
 
-Examples for a group of 5:
-- 2 high E, at least one high A, at least one high C, 2 high O → **Tier 1**
-- 3 high E, **no high A**, 1 high O → **Tier 3**
-- 2 high E, at least one high A, **no high C**, 3 high O → **Tier 3**
-- 3 high E, high A and high C present, all 5 high O → **Tier 2**
+5 名グループの例：
+- 高 E 2 名、高 A 1 名以上、高 C 1 名以上、高 O 2 名 → **区分 1**
+- 高 E 3 名、**高 A なし**、高 O 1 名 → **区分 3**
+- 高 E 2 名、高 A 1 名以上、**高 C なし**、高 O 3 名 → **区分 3**
+- 高 E 3 名、高 A と高 C あり、5 名全員が高 O → **区分 2**
 
-### Score in percent
+### パーセント表示の得点
 
-Each group also gets a **standard score from 0 to 100%** (`table_score()`), and the whole layout gets the
-size-weighted mean (`layout_score()`). Each rule earns credit from 0 to 1 and is weighted by its evidence
-(`RUBRIC_WEIGHTS`, total 9):
+各グループには **0 から 100% の基準得点**（`table_score()`）も付与され、配置全体にはその人数による加重平均（`layout_score()`）が付与される。各ルールは 0 から 1 の評点を得て、そのエビデンスに応じて重み付けされる（`RUBRIC_WEIGHTS`、合計 9）：
 
-| Rule | Weight | Credit |
+| ルール | 重み | 評点 |
 |---|---|---|
-| 1 extraversion band | 2 | 1 inside the allowed range, else 0 |
-| 2 at least one high A | 3 | 1 or 0 |
-| 3 at least one high C | 3 | 1 or 0 |
-| 4 openness mix | 1 | 1 − \|high O − n/2\| / (n/2): 1 = half high O, 0 = all or none |
+| 1 外向性の範囲 | 2 | 許容範囲内なら 1、それ以外は 0 |
+| 2 高 A が少なくとも 1 名 | 3 | 1 または 0 |
+| 3 高 C が少なくとも 1 名 | 3 | 1 または 0 |
+| 4 開放性の混合 | 1 | 1 − \|high O − n/2\| / (n/2)：1 = 半数が高 O、0 = 全員または 0 名 |
 
-score = 100 × Σ(weight × credit) / 9. The score always agrees with the tiers:
+score = 100 × Σ(weight × credit) / 9。得点は常に区分と整合する：
 
-| Tier | Score |
+| 区分 | 得点 |
 |---|---|
-| 1 | above 88.9% (up to 100%) |
-| 2 | exactly 88.9% |
-| 3 | 77.8% or lower |
+| 1 | 88.9% 超（最大 100%） |
+| 2 | ちょうど 88.9% |
+| 3 | 77.8% 以下 |
 
-The four examples above score 98%, 60%, 64% and 89%; a group of 5 with 4 high-extraversion members (rule 1
-fails, the rest met, 2–3 high O) scores 76%.
-The percentage is **agreement with this standard**, not affinity between students and not a probability that
-a group will work well; the evidence cannot support a predicted-effectiveness percentage. The tool uses groups
-of 4–6 students: with groups of 10, random seating already scores about 92% on average, while with 8 groups
-of 5 random seating averages about 85–88% and the rubric search reaches about 95–98%.
+上の 4 つの例の得点はそれぞれ 98%、60%、64%、89% である。高外向性メンバーが 4 名いる 5 名グループ（ルール 1 を満たさず、他は満たし、高 O が 2–3 名）の得点は 76% となる。
+このパーセンテージは**本基準との合致度**であり、学生同士の相性でも、グループがうまく機能する確率でもない。エビデンスからは、予測される有効性をパーセントで示すことは支持できない。本ツールでは 4–6 名のグループを用いる。10 名のグループの場合は無作為な着席でも平均約 92% の得点となる一方、5 名 × 8 グループの場合は無作為な着席で平均約 85–88%、ルーブリックによる探索で約 95–98% に達する。
 
-### Making it more accurate (beyond the published research)
+### 精度を高めるための工夫（既存研究を超えた部分）
 
-The research-based rules above have two weak points: a 2-item scale is noisy, so a student just above or
-below the median could easily land on the other side next time, and the rules were never checked in this
-class. Three additions address them.
+上記の研究に基づくルールには 2 つの弱点がある。2 項目の尺度は測定誤差が大きいため、中央値をわずかに上回る（または下回る）学生は次回の測定で容易に反対側に入りうること、そしてルールがこのクラスで検証されていないことである。以下の 3 つの追加はこれらに対処するものである。
 
-**1. Measurement uncertainty instead of hard cut-offs.** Each student gets a probability of being "high" on
-each trait:
+**1. 固定的な分割点の代わりに測定の不確かさを用いる。** 各学生について、各特性が「高い」確率を求める：
 
 P(high) = Φ((score − class median) / SEM_trait)
 
-where Φ is the standard normal distribution function and SEM_trait is the standard error of measurement
-computed from the paper's own SD and test-retest r (table above; 0.99–1.45 points). A student exactly at the
-median gets 0.5; a student 2 points above the median gets about 0.92 on conscientiousness (the least stable
-trait) and about 0.98 on openness. The SEM formula is standard classical test theory; using the paper's
-university-student sample for this class is the remaining assumption. The tool then reports, per group:
-- `expected~` the **expected** standard score over the possible true high/not-high patterns, and
-- `risk(tier3)` the **probability that the group actually fails** rule 1, 2 or 3.
+ここで Φ は標準正規分布の分布関数、SEM_trait は論文自体の SD と再検査信頼性 r から算出した測定の標準誤差 (SEM) である（上表、0.99–1.45 点）。中央値ちょうどの学生は 0.5 となり、中央値より 2 点高い学生は勤勉性（最も安定性の低い特性）で約 0.92、開放性で約 0.98 となる。SEM の算出式は古典的テスト理論における標準的なものであり、論文の大学生標本をこのクラスに当てはめることが残る仮定である。本ツールはさらに、グループごとに次の値を出力する：
+- `expected~`：真の高／非高パターンとしてありうるものすべてにわたる、基準得点の**期待値**
+- `risk(tier3)`：グループが実際にはルール 1、2、3 のいずれかを満たさない**確率**
 
-Both are computed from the per-student probabilities (Poisson-binomial counts), **assuming students and
-traits are independent**. The seat search uses these probabilities, so it prefers layouts whose rules still
-hold if borderline students are really on the other side of the median. The per-group `tier` and `score`
-round each probability at 0.5, so a student exactly at the median counts as "high"; with whole-number scores
-this happens often, and `expected~` / `risk(tier3)` are the more reliable numbers.
+いずれも学生ごとの確率から（ポアソン二項分布による人数として）算出し、**学生間および特性間は独立であると仮定する**。座席の探索ではこれらの確率を用いるため、境界付近の学生が実際には中央値の反対側にいたとしてもルールが成り立つ配置が優先される。グループごとの `tier` と `score` は各確率を 0.5 で丸めるため、中央値ちょうどの学生は「高い」とみなされる。得点が整数であるため、これは頻繁に起こり、`expected~` / `risk(tier3)` のほうが信頼できる数値である。
 
-**2. Checking the standard against this class (`validate.py`).** For every lesson and group it pairs the
-group's standard score with the attention the camera measured there (`attentive_of_judged`), then reports a
-rank correlation (Spearman) and a permutation p-value that compares groups within the same lesson, so
-differences between lessons do not count. With fewer than 15 group-lessons the tool says it cannot confirm
-or reject the standard: 8 groups × 2 lessons reaches 16, but more lessons give a clearer
-answer. Rotating the groups across lessons gives more group-lessons and more variety in scores.
+**2. 本基準をこのクラスで検証する（`validate.py`）。** 各授業・各グループについて、グループの基準得点と、そこでカメラが測定した注意（`attentive_of_judged`）を対応づけ、順位相関（Spearman）と、同一授業内のグループ同士を比較する並べ替え検定の p 値を出力する。これにより授業間の差は影響しない。グループ×授業の数が 15 未満の場合、本ツールは基準を確認も棄却もできないと表示する。8 グループ × 2 授業で 16 に達するが、授業数が多いほどより明確な答えが得られる。授業ごとにグループを入れ替えると、グループ×授業の数が増え、得点のばらつきも大きくなる。
 
-**3. Tuning the weights (only with enough data).** With at least 30 group-lessons, `validate.py --fit`
-tests whether other rule weights predict attention in held-out lessons better than the research-based
-weights. It only prints a suggestion; changing the standard stays a human decision, and any change should be
-reported in the thesis as fitted to this class (it may not carry over to other classes).
+**3. 重みの調整（十分なデータがある場合のみ）。** グループ×授業の数が 30 以上ある場合、`validate.py --fit` は、研究に基づく重みよりも他のルールの重みのほうが、検証用に取り分けた授業の注意をよりよく予測するかどうかを検定する。出力されるのは提案のみであり、基準の変更は人間が判断する。変更した場合は、卒業論文においてこのクラスに当てはめたもの（他のクラスには当てはまらない可能性がある）として報告すること。
 
-What these can show: whether the standard tracks camera-measured attention in this class. What they cannot
-show: personal growth or how students feel about their group; attention is only one part of "a good group".
+これらによって示せること：本基準がこのクラスにおいてカメラで測定した注意と対応するかどうか。示せないこと：個人の成長や、学生が自分のグループをどう感じているか。注意は「良いグループ」の一側面にすぎない。
 
-## What we do not claim
+## 主張しないこと
 
-- **No pairwise compatibility table.** There is no empirical basis for rating individual pairs of students
-  (F1). Popular "compatibility charts" are grade D and are not used.
-- **Personality is never inferred from video**, faces or behaviour. It is self-reported on TIPI-J, with
-  consent.
-- **Trait scores are not used to label, select, rank or limit any student.** They only spread traits across
-  groups. Nobody is excluded from a group or activity because of a score, no type names or labels are shown,
-  and "high"/"not high" is relative to this class, not a judgement of the person.
-- **No claim that a "good" mix guarantees better atmosphere or grades.** Expected effects are small (F4)
-  and may be zero. The experiment exists to test this.
-- **Scores are not fixed identities.** A 2-item scale has substantial measurement error; students near the
-  median may fall on the other side next time.
+- **ペアごとの相性表は用いない。** 個々の学生のペアを評価する実証的根拠は存在しない（F1）。一般向けの「相性表」は等級 D であり、使用しない。
+- **パーソナリティを映像**、顔、行動から**推定することは決してない**。同意のもとで、TIPI-J による自己報告で得る。
+- **特性得点を、いかなる学生のラベル付け、選抜、順位付け、制限にも使用しない。** 特性をグループ間に分散させるためだけに用いる。得点を理由にグループや活動から除外される者はおらず、タイプ名やラベルは表示せず、「高い」／「高くない」はこのクラス内での相対的なものであって、その人に対する評価ではない。
+- **「良い」組み合わせが雰囲気や成績の向上を保証するとは主張しない。** 見込まれる効果は小さく（F4）、ゼロである可能性もある。本実験はまさにそれを検証するためのものである。
+- **得点は固定的なアイデンティティではない。** 2 項目の尺度には相当の測定誤差があり、中央値付近の学生は次回の測定で反対側に入る可能性がある。
 
-## Practical classroom guidance
+## 教室での実践上の指針
 
-1. **Cooperative structure matters most (F8).** After the seat change, give each group tasks with a shared
-   goal and individual accountability, such as roles, a joint product or peer explanation. Seating without
-   cooperative tasks is unlikely to change much.
-2. **Keep personality information private and positive.** Students may see their own five scores (compared
-   with the class), never each other's. Any classroom explanation should be general and non-judgemental, for
-   example that some people think aloud and others think first, so quieter students get time to answer.
-3. **Treat students near the median as uncertain.** A student close to the median should not be counted on
-   to satisfy rules 1–4 alone. Check `risk(tier3)` and inspect a group by hand when a rule rests on one
-   borderline student.
-4. **Match the arrangement to the task (F9).** Groups suit discussion and creative work. For routine
-   individual work, seating matters less than task structure.
+1. **最も重要なのは協同的な構造である（F8）。** 座席変更の後、各グループには、役割分担、共同成果物、相互説明など、共通の目標と個人の責任を伴う課題を与える。協同的な課題を伴わない座席変更では、大きな変化は起こりにくい。
+2. **パーソナリティ情報は非公開とし、肯定的に扱う。** 学生は自分自身の 5 つの得点（クラスとの比較）を見てもよいが、他者の得点は決して見られない。教室で説明する場合は一般的かつ評価的でない内容とする。例えば、考えながら話す人もいれば、まず考えてから話す人もいるので、静かな学生にも答える時間を与える、といった説明である。
+3. **中央値付近の学生は不確かなものとして扱う。** 中央値に近い学生 1 名だけでルール 1–4 を満たすことを当てにしてはならない。`risk(tier3)` を確認し、あるルールが境界付近の学生 1 名に依存している場合は、そのグループを手作業で点検する。
+4. **配置を課題に合わせる（F9）。** グループ配置は話し合いや創造的な作業に適している。定型的な個別作業では、座席配置よりも課題構造のほうが重要である。
 
-## Limitations (thesis-ready)
+## 限界（卒業論文用）
 
-> The seating rule in this study is not derived from direct evidence that specific personality combinations
-> improve group outcomes; no such peer-reviewed evidence was found. Grouping rules were taken from
-> team-composition research on the Big Five traits (Bell, 2007; Barry & Stewart, 1997), and students' traits
-> were measured with the Japanese Ten Item Personality Inventory (TIPI-J; 小塩ほか, 2012). TIPI-J uses only two
-> items per trait, so its reliability is low compared with full-length inventories; measurement error was
-> modelled with SEMs derived from the published SDs and two-week test-retest correlations (0.99–1.45 points),
-> which come from a university-student sample, and the probabilities treat students and traits as independent.
-> "High" is defined relative to the class median, so the same score can count as high in one class and not
-> in another, and rules 2 and 3 ("at least one member above the median") are a practical simplification of
-> Bell's team minimum agreeableness and mean conscientiousness. Personality composition effects on team
-> performance are small in meta-analyses, and most evidence comes from adult or university work teams rather
-> than this classroom setting. The design (treatment vs. random control, a few lessons per phase) can detect
-> only fairly large changes, and any effect may reflect the novelty of a seat change rather than the
-> grouping rule itself.
+> 本研究の座席ルールは、特定のパーソナリティの組み合わせがグループの成果を高めるという直接的なエビデンスから導いたものではない。そのような査読付きのエビデンスは見つからなかった。グループ編成ルールは Big Five 特性に関するチーム構成研究（Bell, 2007; Barry & Stewart, 1997）から採用し、学生の特性は日本語版 Ten Item Personality Inventory（TIPI-J；小塩ほか, 2012）で測定した。TIPI-J は各特性につき 2 項目しか用いないため、完全版の尺度と比べて信頼性が低い。測定誤差は、公表された SD と 2 週間の再検査相関から算出した SEM（0.99–1.45 点）を用いてモデル化したが、これらは大学生標本に基づく値であり、確率の計算では学生間および特性間を独立として扱っている。「高い」はクラスの中央値を基準に定義しているため、同じ得点でもあるクラスでは高いとされ、別のクラスではそうならないことがある。また、ルール 2 と 3（「中央値を上回るメンバーが少なくとも 1 名」）は、Bell によるチームの協調性の最小値および勤勉性の平均を実用的に簡略化したものである。メタ分析において、パーソナリティ構成がチームのパフォーマンスに及ぼす効果は小さく、エビデンスの大半は本研究のような教室場面ではなく、成人や大学の作業チームから得られたものである。本研究のデザイン（処置群と無作為な対照群の比較、各フェーズ数回の授業）で検出できるのは比較的大きな変化に限られ、また、いかなる効果も、グループ編成ルールそのものではなく座席変更の新奇性を反映している可能性がある。
 
-## References
+## 参考文献
 
 - Barry, B., & Stewart, G. L. (1997). Composition, process, and performance in self-managed groups: The role
   of personality. *Journal of Applied Psychology, 82*(1), 62–78.
@@ -271,18 +186,18 @@ show: personal growth or how students feel about their group; attention is only 
 - Gaunt, R. (2006). Couple similarity and marital satisfaction: Are similar spouses happier?
   *Journal of Personality, 74*(5). https://pubmed.ncbi.nlm.nih.gov/16958707/
 - Gosling, S. D., Rentfrow, P. J., & Swann, W. B., Jr. (2003). A very brief measure of the Big-Five
-  personality domains. *Journal of Research in Personality, 37*, 504–528. Terms of use:
+  personality domains. *Journal of Research in Personality, 37*, 504–528. 利用条件：
   https://gosling.psy.utexas.edu/?p=98
 - 小塩真司・阿部晋吾・カトローニ ピノ (2012). 日本語版Ten Item Personality Inventory (TIPI-J) 作成の試み.
-  *パーソナリティ研究, 21*(1), 40–52. https://doi.org/10.2132/personality.21.40 ; scale page:
+  *パーソナリティ研究, 21*(1), 40–52. https://doi.org/10.2132/personality.21.40 ；尺度のページ：
   https://oshio.w.waseda.jp/?p=617
 - Qu (2024). Team intelligence and team personality predicting team performance.
   https://conservancy.umn.edu/items/dfb944a1-f08b-448d-b984-a1dc9cc729ff
 - Roseth, C. J., Johnson, D. W., & Johnson, R. T. (2008). Promoting early adolescents' achievement and peer
-  relationships. *Psychological Bulletin, 134*(2), 223–246. Summary:
+  relationships. *Psychological Bulletin, 134*(2), 223–246. 要約：
   https://sciencedaily.com/releases/2008/03/080327172216.htm
-- Software engineering course, mixed-personality grouping. https://dergipark.org.tr/download/article-file/465634
-- Cognitive styles and teamwork. https://www.researchgate.net/publication/46469877
+- ソフトウェア工学の授業における、パーソナリティを混合したグループ編成。https://dergipark.org.tr/download/article-file/465634
+- 認知スタイルとチームワーク。https://www.researchgate.net/publication/46469877
 - Wannarka, R., & Ruhl, K. (2008). Seating arrangements that promote positive academic and behavioural
-  outcomes. *Support for Learning, 23*(2), 89–93. Via REL Central:
+  outcomes. *Support for Learning, 23*(2), 89–93. REL Central 経由：
   https://ies.ed.gov/ncee/edLabs/regions/central/askarel/responses/literacy-0216.asp
