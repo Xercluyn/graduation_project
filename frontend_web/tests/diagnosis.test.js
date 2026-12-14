@@ -1,0 +1,100 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { mount } from "@vue/test-utils";
+import { nextTick } from "vue";
+import DiagnosisPage from "../src/pages/DiagnosisPage.vue";
+import { state } from "../src/store.js";
+import { createSampleState } from "../src/lib/sampleData.js";
+import { TRAITS, scoreAnswers } from "../src/lib/tipi.js";
+
+function resetState() {
+  localStorage.clear();
+  const fresh = createSampleState();
+  for (const key of Object.keys(state)) delete state[key];
+  Object.assign(state, fresh);
+}
+
+async function startDiagnosis(wrapper) {
+  await wrapper.find(".primary-pill-btn").trigger("click");
+}
+
+async function clickAnswer(wrapper, value) {
+  await wrapper.findAll(".scale-btn")[value - 1].trigger("click");
+}
+
+const ANSWERS = [5, 3, 6, 2, 7, 4, 6, 2, 5, 1];
+
+describe("DiagnosisPage", () => {
+  beforeEach(resetState);
+
+  it("shows the result view with five coloured score rows after 10 answers", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    expect(wrapper.text()).toContain("質問 1 / 10");
+    expect(wrapper.find(".progress-track").attributes("aria-valuenow")).toBe("0");
+
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+
+    expect(wrapper.text()).toContain("DIAGNOSIS COMPLETE");
+    const rows = wrapper.findAll(".score-bar-row");
+    expect(rows).toHaveLength(5);
+    const expected = scoreAnswers(ANSWERS);
+    TRAITS.forEach((t, i) => {
+      expect(rows[i].classes()).toContain(`trait-${t.key}`);
+      expect(rows[i].find(".score-value").text()).toBe(expected[t.key].toFixed(1));
+    });
+    expect(wrapper.find("svg[role='img']").attributes("aria-label")).toContain(`外向性 ${expected.E.toFixed(1)}`);
+  });
+
+  it("marks the earlier answer as selected when going back", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    const prevBtn = () => wrapper.findAll(".question-nav button")[0];
+    expect(prevBtn().attributes("disabled")).toBeDefined();
+
+    await clickAnswer(wrapper, 3);
+    expect(wrapper.text()).toContain("質問 2 / 10");
+    expect(wrapper.text()).toContain("10%");
+    expect(wrapper.findAll(".scale-btn.selected")).toHaveLength(0);
+
+    await prevBtn().trigger("click");
+    expect(wrapper.text()).toContain("質問 1 / 10");
+    const buttons = wrapper.findAll(".scale-btn");
+    expect(buttons[2].classes()).toContain("selected");
+    expect(buttons[2].attributes("aria-pressed")).toBe("true");
+    expect(wrapper.findAll(".scale-btn.selected")).toHaveLength(1);
+  });
+
+  it("registers the result to an existing student", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+
+    const target = state.students.find((s) => !s.registered);
+    await wrapper.find("#targetStudentSelect").setValue(target.id);
+    const saveBtn = wrapper.findAll("button").find((b) => b.text() === "管理画面に反映する");
+    await saveBtn.trigger("click");
+    await nextTick();
+
+    const updated = state.students.find((s) => s.id === target.id);
+    expect(updated.registered).toBe(true);
+    expect(updated.scores).toEqual(scoreAnswers(ANSWERS));
+  });
+
+  it("adds a new student with the result", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+
+    const tabs = wrapper.findAll(".mode-tab");
+    await tabs[1].trigger("click");
+    expect(tabs[1].attributes("aria-pressed")).toBe("true");
+    const id = wrapper.find("#diagNewStudentId").element.value;
+    expect(id).toMatch(/^\d{6}$/);
+    await wrapper.find("#diagNewStudentName").setValue("テスト 太郎");
+    await wrapper.findAll("button").find((b) => b.text() === "生徒を追加して登録").trigger("click");
+
+    const added = state.students.find((s) => s.id === id);
+    expect(added).toMatchObject({ name: "テスト 太郎", registered: true, scores: scoreAnswers(ANSWERS) });
+    expect(wrapper.find("#diagNewStudentName").element.value).toBe("");
+  });
+});

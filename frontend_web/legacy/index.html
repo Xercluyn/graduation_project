@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TIPI-J System - グループ最適化</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左サイドバー -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-star" aria-hidden="true">★</div>
+        <div class="brand-title">TIPI-J<br />System</div>
+      </div>
+
+      <nav class="nav-list" aria-label="メインメニュー">
+        <button type="button" class="nav-item active" data-page="home">
+          <span class="nav-icon">⌂</span>
+          <span>ホーム</span>
+        </button>
+        <button type="button" class="nav-item" data-page="students">
+          <span class="nav-icon">👥</span>
+          <span>生徒管理</span>
+        </button>
+        <button type="button" class="nav-item" data-page="diagnosis">
+          <span class="nav-icon">⋈</span>
+          <span>TIPI-J診断</span>
+        </button>
+        <button type="button" class="nav-item" data-page="history">
+          <span class="nav-icon">▤</span>
+          <span>履歴</span>
+        </button>
+      </nav>
+
+      <button type="button" class="logout-btn" id="logoutBtn">
+        <span>⇥</span>
+        <span>ログアウト</span>
+      </button>
+    </aside>
+
+    <!-- メインエリア -->
+    <main class="main-area">
+      <!-- 背景装飾 -->
+      <div class="bg-blob blob-top-left"></div>
+      <div class="bg-blob blob-bottom-right"></div>
+      <div class="bg-dot dot-1"></div>
+      <div class="bg-dot dot-2"></div>
+      <div class="bg-dot dot-3"></div>
+
+      <!-- 1. ホーム -->
+      <section id="page-home" class="page active">
+        <div class="hero-header">
+          <h1 class="hero-title">TIPI-Jグループ最適化</h1>
+          <p class="hero-subtitle">TIPI-Jの結果をもとに、バランスの良いグループを作成します</p>
+        </div>
+
+        <div class="home-cards">
+          <div class="stat-card">
+            <div class="stat-label">登録人数</div>
+            <div class="stat-value"><span id="registeredCount">0</span><span class="stat-unit">人</span></div>
+            <div class="stat-sub" id="totalStudentHint">全40名中</div>
+          </div>
+
+          <div class="stat-card">
+            <label class="stat-label" for="groupSizeInput">グループ人数</label>
+            <div class="group-size-input-row">
+              <input type="number" id="groupSizeInput" class="group-size-input" min="2" max="10" step="1" value="5" inputmode="numeric" />
+              <span class="selected-size-unit">人</span>
+            </div>
+            <div class="stat-sub" id="groupSizeHint">2〜10人で入力</div>
+          </div>
+        </div>
+
+        <div class="cta-wrap">
+          <button type="button" class="primary-pill-btn" id="startGroupingBtn">
+            <span>▶</span>
+            <span>グループ分けを開始</span>
+          </button>
+        </div>
+
+        <!-- 最新のグループ分け結果 -->
+        <div id="latestResultArea" class="result-panel hidden">
+          <div class="result-panel-header">
+            <div>
+              <h2 class="section-title">最新のグループ分け結果</h2>
+              <p class="section-desc" id="latestResultMeta"></p>
+            </div>
+            <button type="button" class="secondary-btn" id="goHistoryFromResultBtn">履歴で見る</button>
+          </div>
+          <div id="latestGroupsGrid" class="groups-grid"></div>
+        </div>
+      </section>
+
+      <!-- 2. 生徒管理 -->
+      <section id="page-students" class="page">
+        <div class="page-head-row">
+          <div>
+            <h1 class="page-title">生徒管理</h1>
+            <p class="page-subtitle">学籍番号 251001〜251040 の登録状況・TIPI-Jスコアを管理します</p>
+          </div>
+          <button type="button" class="primary-pill-btn sm" id="openAddStudentBtn">
+            <span>＋</span>
+            <span>生徒を追加</span>
+          </button>
+        </div>
+
+        <div class="toolbar-card">
+          <div class="filter-pills">
+            <button type="button" class="filter-pill active" data-filter="all">すべて (<span id="countAll">40</span>)</button>
+            <button type="button" class="filter-pill" data-filter="registered">登録済 〇 (<span id="countReg">0</span>)</button>
+            <button type="button" class="filter-pill" data-filter="unregistered">未登録 ー (<span id="countUnreg">40</span>)</button>
+          </div>
+          <input type="search" id="studentSearchInput" class="search-input" placeholder="学籍番号・名前で検索..." />
+        </div>
+
+        <div class="table-card">
+          <div class="table-scroll-box">
+            <table class="student-table">
+              <thead>
+                <tr>
+                  <th>学籍番号</th>
+                  <th>名前</th>
+                  <th>登録情報</th>
+                  <th>編集</th>
+                </tr>
+              </thead>
+              <tbody id="studentTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. TIPI-J診断 -->
+      <section id="page-diagnosis" class="page">
+        <!-- 導入・説明ビュー -->
+        <div id="diagIntroView" class="diag-card">
+          <span class="badge-pill">BIG FIVE / 10 ITEMS</span>
+          <h1 class="page-title">TIPI-J診断</h1>
+          <p class="diag-lead">
+            TIPI-J（日本語版Ten-Item Personality Inventory）は、わずか<strong>10個の質問</strong>で性格の5つの側面（外向性・協調性・勤勉性・神経症傾向・開放性）を手軽に把握できる心理尺度です。
+          </p>
+
+          <div class="trait-grid">
+            <div class="trait-box trait-E"><strong>外向性</strong><span>社交的・エネルギッシュ</span></div>
+            <div class="trait-box trait-A"><strong>協調性</strong><span>思いやり・協力・温かさ</span></div>
+            <div class="trait-box trait-C"><strong>勤勉性</strong><span>計画性・責任感・几帳面さ</span></div>
+            <div class="trait-box trait-N"><strong>神経症傾向</strong><span>繊細さ・ストレスへの敏感さ</span></div>
+            <div class="trait-box trait-O"><strong>開放性</strong><span>好奇心・独創性・柔軟さ</span></div>
+          </div>
+
+          <ul class="diag-notes">
+            <li>所要時間は約1〜2分です。1問ずつ順番に回答していきます。</li>
+            <li>直感に一番近いものを <strong>1（全くそう思わない）〜 7（強くそう思う）</strong> で選んでください。</li>
+            <li>診断完了後、そのまま生徒管理画面へ結果を登録できます。</li>
+          </ul>
+
+          <div class="center-action">
+            <button type="button" class="primary-pill-btn" id="startDiagnosisBtn">
+              <span>▶</span>
+              <span>診断を始める</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 質問回答ビュー（1問ずつ） -->
+        <div id="diagQuestionView" class="diag-card hidden">
+          <div class="progress-header">
+            <span id="questionCounter">質問 1 / 10</span>
+            <span id="questionPercent">10%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="questionProgressBar"></div>
+          </div>
+
+          <div class="question-stage">
+            <p class="question-prompt">あなた自身について、次の言葉がどのくらい当てはまりますか？</p>
+            <h2 class="question-text" id="questionText"></h2>
+            <p class="question-sub">「私は〜だと思う」</p>
+
+            <div class="scale-options" id="scaleOptions"></div>
+          </div>
+
+          <div class="question-nav">
+            <button type="button" class="secondary-btn" id="prevQuestionBtn">← 前の質問</button>
+            <button type="button" class="secondary-btn" id="cancelDiagnosisBtn">説明へ戻る</button>
+          </div>
+        </div>
+
+        <!-- 結果＆管理画面登録ビュー -->
+        <div id="diagResultView" class="diag-card hidden">
+          <div class="result-top">
+            <div>
+              <span class="badge-pill">DIAGNOSIS COMPLETE</span>
+              <h2 class="page-title">TIPI-J 診断結果</h2>
+            </div>
+            <button type="button" class="secondary-btn" id="retakeDiagnosisBtn">もう一度診断する</button>
+          </div>
+
+          <div class="diag-result-layout">
+            <div id="radarChartContainer" class="radar-box"></div>
+            <div id="scoresBreakdown" class="scores-box"></div>
+          </div>
+
+          <div class="register-box">
+            <h3 class="register-box-title">このまま管理画面に追加・登録</h3>
+            <p class="register-box-desc">既存の生徒に結果を紐づけるか、新しい生徒として追加できます。</p>
+
+            <div class="mode-tabs">
+              <button type="button" class="mode-tab active" data-reg-mode="existing">既存生徒に紐づける</button>
+              <button type="button" class="mode-tab" data-reg-mode="new">新規生徒として追加</button>
+            </div>
+
+            <div id="existingStudentForm" class="form-row">
+              <div class="form-field">
+                <label for="targetStudentSelect">対象生徒を選択</label>
+                <select id="targetStudentSelect" class="form-control"></select>
+              </div>
+              <button type="button" class="primary-pill-btn sm" id="saveToExistingBtn">管理画面に反映する</button>
+            </div>
+
+            <div id="newStudentFromDiagForm" class="form-row hidden">
+              <div class="form-field">
+                <label for="diagNewStudentId">学籍番号</label>
+                <input type="text" id="diagNewStudentId" class="form-control" maxlength="6" />
+              </div>
+              <div class="form-field">
+                <label for="diagNewStudentName">名前</label>
+                <input type="text" id="diagNewStudentName" class="form-control" placeholder="例：山田 花子" />
+              </div>
+              <button type="button" class="primary-pill-btn sm" id="saveAsNewBtn">生徒を追加して登録</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 履歴 -->
+      <section id="page-history" class="page">
+        <div class="page-head-row">
+          <div>
+            <h1 class="page-title">グループ分け履歴</h1>
+            <p class="page-subtitle">過去に作成したグループ分けを日付・時間・人数で確認できます。クリックで詳細を表示します。</p>
+          </div>
+        </div>
+
+        <div id="historyList" class="history-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 生徒 編集／追加モーダル -->
+  <div id="studentModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="studentModalTitle">生徒の編集</h2>
+        <button type="button" class="icon-close-btn" id="closeStudentModalBtn">✕</button>
+      </div>
+      <form id="studentForm" class="modal-body">
+        <input type="hidden" id="editingOriginalId" />
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="formStudentId">学籍番号（6桁）</label>
+            <input type="text" id="formStudentId" class="form-control" required maxlength="6" />
+          </div>
+          <div class="form-field">
+            <label for="formStudentName">名前</label>
+            <input type="text" id="formStudentName" class="form-control" required placeholder="氏名を入力" />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="formRegStatus">登録情報</label>
+          <select id="formRegStatus" class="form-control">
+            <option value="registered">〇（TIPI-J登録済み）</option>
+            <option value="unregistered">ー（未登録）</option>
+          </select>
+        </div>
+
+        <div id="scoreInputsWrap" class="score-inputs-grid">
+          <div class="form-field">
+            <label for="scoreE">外向性 (1-7)</label>
+            <input type="number" id="scoreE" class="form-control" min="1" max="7" step="0.5" value="4.0" />
+          </div>
+          <div class="form-field">
+            <label for="scoreA">協調性 (1-7)</label>
+            <input type="number" id="scoreA" class="form-control" min="1" max="7" step="0.5" value="4.0" />
+          </div>
+          <div class="form-field">
+            <label for="scoreC">勤勉性 (1-7)</label>
+            <input type="number" id="scoreC" class="form-control" min="1" max="7" step="0.5" value="4.0" />
+          </div>
+          <div class="form-field">
+            <label for="scoreN">神経症傾向 (1-7)</label>
+            <input type="number" id="scoreN" class="form-control" min="1" max="7" step="0.5" value="4.0" />
+          </div>
+          <div class="form-field">
+            <label for="scoreO">開放性 (1-7)</label>
+            <input type="number" id="scoreO" class="form-control" min="1" max="7" step="0.5" value="4.0" />
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="secondary-btn" id="cancelStudentModalBtn">キャンセル</button>
+          <button type="submit" class="primary-pill-btn sm">保存する</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 履歴 詳細モーダル -->
+  <div id="historyDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="historyDetailTitle">グループ分け詳細</h2>
+          <p class="section-desc" id="historyDetailMeta"></p>
+        </div>
+        <button type="button" class="icon-close-btn" id="closeHistoryDetailBtn">✕</button>
+      </div>
+      <div id="historyDetailBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
