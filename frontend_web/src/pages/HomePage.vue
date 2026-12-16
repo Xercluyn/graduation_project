@@ -46,10 +46,15 @@ function onSizeBlur() {
   if (parsedSize.value === null) sizeText.value = String(state.groupSize);
 }
 
+const busy = ref(false);
+
 const latest = computed(() => (ui.latestGroupingId ? findHistory(ui.latestGroupingId) : null));
 
-function startGrouping() {
-  const { error } = createGrouping(sizeText.value);
+async function startGrouping() {
+  if (busy.value) return;
+  busy.value = true;
+  const { error } = await createGrouping(sizeText.value);
+  busy.value = false;
   if (error) {
     showToast(error);
     if (parsedSize.value === null) sizeInput.value?.focus();
@@ -99,7 +104,7 @@ function startGrouping() {
     </div>
 
     <div class="cta-wrap">
-      <button type="button" class="primary-pill-btn" @click="startGrouping">
+      <button type="button" class="primary-pill-btn" :disabled="busy" @click="startGrouping">
         <span>▶</span>
         <span>グループ分けを開始</span>
       </button>

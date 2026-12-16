@@ -46,12 +46,12 @@ const deleting = ref(null);
 const deleteMessage = computed(() =>
   deleting.value ? `${deleting.value.id} ${deleting.value.name} を削除しますか？` : "",
 );
-function confirmDelete() {
-  if (deleting.value) {
-    deleteStudent(deleting.value.id);
-    showToast("生徒を削除しました");
-  }
+async function confirmDelete() {
+  const target = deleting.value;
   deleting.value = null;
+  if (!target) return;
+  const error = await deleteStudent(target.id);
+  showToast(error ?? "生徒を削除しました");
 }
 </script>
 

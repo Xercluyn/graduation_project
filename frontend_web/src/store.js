@@ -1,22 +1,25 @@
-import { reactive, watch } from "vue";
-import { loadState, saveState } from "./lib/storage.js";
-import { buildBalancedGroups, parseGroupSize } from "./lib/grouping.js";
+import { reactive } from "vue";
+import { request, setUnauthorizedHandler } from "./lib/api.js";
+import { parseGroupSize } from "./lib/grouping.js";
 import { isValidScores } from "./lib/tipi.js";
-import { formatDateTime } from "./lib/format.js";
 
 /**
- * App state shared by all pages. Persisted to localStorage for the prototype; every change goes
- * through the actions below so the back end can replace them one by one with API calls.
+ * App state shared by all pages. The Python back end (/api) holds the data: loadFromServer() fills
+ * this at startup, and every change goes through the actions below, which call the API and then
+ * update `state` from the response.
  */
-export const state = reactive(loadState());
-
-watch(state, () => saveState(state), { deep: true });
+export const state = reactive({ groupSize: 5, students: [], history: [] });
 
 export const PAGE_NAMES = ["home", "students", "diagnosis", "history"];
 
+/** サイドバーなしの全画面ページ（ログインしていなくても開ける）。 */
+export const AUTH_PAGES = ["login", "signup"];
+
+const ALL_PAGES = [...PAGE_NAMES, ...AUTH_PAGES];
+
 function pageFromHash() {
   const name = globalThis.location?.hash?.slice(1);
-  return PAGE_NAMES.includes(name) ? name : "home";
+  return ALL_PAGES.includes(name) ? name : "home";
 }
 
 /** UI-only state (not saved). The page is mirrored in the URL hash (#students …) for back/reload. */
@@ -24,7 +27,18 @@ export const ui = reactive({
   page: pageFromHash(),
   toast: { message: "", visible: false },
   latestGroupingId: null,
+  /** true while the initial GET /api/state is in flight */
+  loading: false,
+  /** ログイン中の教員 {id, name, email}。未ログインなら null */
+  user: null,
+  /** 起動時のログイン確認 (GET /api/auth/me) が済んだら true。済むまではページの制限をかけない */
+  authChecked: false,
 });
+
+/** ログインが確認できていないとき、ログイン画面以外は開かせない。 */
+function guardPage(page) {
+  return ui.authChecked && !ui.user && !AUTH_PAGES.includes(page) ? "login" : page;
+}
 
 let toastTimer = null;
 export function showToast(message) {
@@ -35,14 +49,32 @@ export function showToast(message) {
 }
 
 export function navigate(page) {
-  if (!PAGE_NAMES.includes(page)) return;
+  if (!ALL_PAGES.includes(page)) return;
+  page = guardPage(page);
   ui.page = page;
   if (globalThis.location && globalThis.location.hash !== `#${page}`) globalThis.location.hash = page;
 }
 
 globalThis.addEventListener?.("hashchange", () => {
-  ui.page = pageFromHash();
+  const page = pageFromHash();
+  if (guardPage(page) !== page) navigate("login");
+  else ui.page = page;
 });
+
+/** Load everything (GET /api/state) and replace the local state. Throws on failure. */
+export async function loadFromServer() {
+  ui.loading = true;
+  try {
+    const data = await request("GET", "/state");
+    state.groupSize = parseGroupSize(data?.groupSize) ?? 5;
+    state.students = Array.isArray(data?.students) ? data.students : [];
+    state.history = Array.isArray(data?.history) ? data.history : [];
+  } finally {
+    ui.loading = false;
+  }
+}
+
+const studentPath = (id) => `/students/${encodeURIComponent(id)}`;
 
 // ---------------------------------------------------------------- students
 
@@ -62,10 +94,10 @@ export function nextStudentId() {
 }
 
 /**
- * Add (originalId = null) or update a student. Returns an error message, or null on success.
- * `scores` is required when `registered` is true.
+ * Add (originalId = null) or update a student. Resolves to an error message, or null on success.
+ * `scores` is required when `registered` is true. Obvious errors are caught here without a request.
  */
-export function saveStudent({ originalId = null, id, name, registered, scores }) {
+export async function saveStudent({ originalId = null, id, name, registered, scores }) {
   id = String(id ?? "").trim();
   name = String(name ?? "").trim();
   if (!STUDENT_ID_PATTERN.test(id)) return "学籍番号は6桁の数字で入力してください";
@@ -74,61 +106,179 @@ export function saveStudent({ originalId = null, id, name, registered, scores })
     return "その学籍番号はすでに使用されています";
   }
   if (registered && !isValidScores(scores)) return "スコアは1〜7の範囲で入力してください";
+  if (originalId && !findStudent(originalId)) return "対象の生徒が見つかりません";
 
-  const record = { id, name, registered: !!registered, scores: registered ? { ...scores } : null };
-  if (originalId) {
-    const idx = state.students.findIndex((s) => s.id === originalId);
-    if (idx === -1) return "対象の生徒が見つかりません";
-    state.students[idx] = record;
-  } else {
-    state.students.push(record);
+  const body = { id, name, registered: !!registered, scores: registered ? { ...scores } : null };
+  try {
+    if (originalId) {
+      const saved = await request("PUT", studentPath(originalId), body);
+      const idx = state.students.findIndex((s) => s.id === originalId);
+      if (idx === -1) state.students.push(saved);
+      else state.students[idx] = saved;
+    } else {
+      const saved = await request("POST", "/students", body);
+      state.students.push(saved);
+    }
+  } catch (e) {
+    return e.message;
   }
   return null;
 }
 
-export function deleteStudent(id) {
+/** Delete a student. Resolves to an error message, or null on success. */
+export async function deleteStudent(id) {
+  try {
+    await request("DELETE", studentPath(id));
+  } catch (e) {
+    return e.message;
+  }
   state.students = state.students.filter((s) => s.id !== id);
+  return null;
 }
 
-/** Attach diagnosis scores to an existing student. Returns an error message or null. */
-export function setStudentScores(id, scores) {
-  const student = findStudent(id);
-  if (!student) return "対象の生徒が見つかりません";
+// ---------------------------------------------------------------- teacher accounts
+
+// ログイン状態はサーバのセッション (HttpOnly の Cookie) で管理する。ここでは表示用に ui.user を持つだけ。
+
+/**
+ * 起動時のログイン確認 (GET /api/auth/me)。ログイン中なら ui.user を入れて返し、未ログインなら null。
+ * サーバに接続できないときは例外を投げる。
+ */
+export async function checkSession() {
+  try {
+    ui.user = await request("GET", "/auth/me");
+  } catch (e) {
+    if (e.status !== 401) throw e;
+    ui.user = null;
+  } finally {
+    ui.authChecked = true;
+  }
+  return ui.user;
+}
+
+/** ログイン後: 利用者を記録してデータを読み込む。読み込みの失敗はトーストで知らせる。 */
+async function startSession(user) {
+  ui.user = user;
+  ui.authChecked = true;
+  try {
+    await loadFromServer();
+  } catch {
+    showToast("データを読み込めませんでした");
+  }
+}
+
+/**
+ * 新規登録: POST /api/auth/signup でアカウントをDBに保存し、そのままログインする
+ * （パスワードはサーバでハッシュ化される）。入力チェックは AuthPage.vue で済ませてから呼ぶ。
+ * 成功なら null、失敗ならエラーメッセージを返す。
+ */
+export async function signup({ name, email, password }) {
+  let user;
+  try {
+    user = await request("POST", "/auth/signup", { name: String(name).trim(), email: String(email).trim(), password });
+  } catch (e) {
+    return e.message;
+  }
+  await startSession(user);
+  return null;
+}
+
+/** ログイン: POST /api/auth/login でDBのアカウントと照合する。成功なら null、失敗ならエラーメッセージ。 */
+export async function login({ email, password }) {
+  let user;
+  try {
+    user = await request("POST", "/auth/login", { email: String(email).trim(), password });
+  } catch (e) {
+    return e.message;
+  }
+  await startSession(user);
+  return null;
+}
+
+/** 画面に残っている前の利用者のデータを消す（ログアウト時、ログインが切れたとき）。 */
+function clearSession() {
+  ui.user = null;
+  ui.authChecked = true;
+  ui.latestGroupingId = null;
+  state.students = [];
+  state.history = [];
+}
+
+/** ログアウト: サーバのセッションを消し、画面のデータも消してログイン画面へ。 */
+export async function logout() {
+  try {
+    await request("POST", "/auth/logout");
+  } catch {
+    // サーバに届かなくても画面側はログアウトする（Cookie は期限で切れる）
+  }
+  clearSession();
+  navigate("login");
+}
+
+// 使用中にログインが切れたら (401)、データを消してログイン画面へ戻す。
+setUnauthorizedHandler(() => {
+  if (!ui.user) return;
+  clearSession();
+  navigate("login");
+  showToast("ログインの有効期限が切れました。もう一度ログインしてください");
+});
+
+/** Attach diagnosis scores to an existing student. Resolves to an error message or null. */
+export async function setStudentScores(id, scores) {
+  if (!findStudent(id)) return "対象の生徒が見つかりません";
   if (!isValidScores(scores)) return "診断結果が正しくありません";
-  student.registered = true;
-  student.scores = { ...scores };
+  try {
+    const saved = await request("PUT", `${studentPath(id)}/scores`, { scores: { ...scores } });
+    const idx = state.students.findIndex((s) => s.id === id);
+    if (idx !== -1) state.students[idx] = saved;
+  } catch (e) {
+    return e.message;
+  }
   return null;
 }
 
 // ---------------------------------------------------------------- grouping
 
+export const GROUP_SIZE_SAVE_DELAY = 400;
+let groupSizeTimer = null;
+
+/**
+ * Set the group size typed in the UI (synchronous), and save it to the server after a short pause
+ * so typing does not send a request per keystroke. Returns the parsed size or null.
+ */
 export function setGroupSize(raw) {
   const size = parseGroupSize(raw);
-  if (size !== null) state.groupSize = size;
+  if (size === null) return null;
+  state.groupSize = size;
+  clearTimeout(groupSizeTimer);
+  groupSizeTimer = setTimeout(async () => {
+    groupSizeTimer = null;
+    try {
+      await request("PUT", "/settings/group-size", { groupSize: size });
+    } catch (e) {
+      showToast(e.message);
+    }
+  }, GROUP_SIZE_SAVE_DELAY);
   return size;
 }
 
 /**
- * Run the grouping for all registered students and save it to the history.
- * Returns { record } or { error }.
+ * Run the grouping on the server for all registered students; the server saves it to the history.
+ * Resolves to { record } or { error }.
  */
-export function createGrouping(groupSize = state.groupSize, now = new Date()) {
+export async function createGrouping(groupSize = state.groupSize) {
   const size = parseGroupSize(groupSize);
   if (size === null) return { error: "グループ人数は2〜10人の整数で入力してください" };
-  const pool = registeredStudents();
-  if (pool.length < 2) return { error: "グループ分けにはTIPI-J登録済みの生徒が2名以上必要です" };
+  if (registeredStudents().length < 2) {
+    return { error: "グループ分けにはTIPI-J登録済みの生徒が2名以上必要です" };
+  }
 
-  const groups = buildBalancedGroups(
-    pool.map(({ id, name, scores }) => ({ id, name, scores: { ...scores } })),
-    size,
-  );
-  const record = {
-    id: `hist-${now.getTime()}`,
-    createdAt: formatDateTime(now),
-    groupSize: size,
-    memberCount: pool.length,
-    groups,
-  };
+  let record;
+  try {
+    record = await request("POST", "/groupings", { groupSize: size });
+  } catch (e) {
+    return { error: e.message };
+  }
   state.groupSize = size;
   state.history.unshift(record);
   ui.latestGroupingId = record.id;

@@ -48,7 +48,7 @@ const points = computed(() =>
       key: t.key,
       x: (CX + MAX_R * ratio * Math.cos(a)).toFixed(1),
       y: (CY + MAX_R * ratio * Math.sin(a)).toFixed(1),
-      color: t.color,
+      color: t.light,
     };
   }),
 );

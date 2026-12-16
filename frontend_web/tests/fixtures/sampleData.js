@@ -1,4 +1,4 @@
-// Demo data for the prototype (fictional names). Replaced by the back end's data later.
+// Demo data for the tests (fictional names). The back end seeds the same data on first start.
 
 const SAMPLE_NAMES = [
   "佐藤 陽向", "鈴木 結衣", "高橋 蓮", "田中 芽依", "伊藤 湊",
