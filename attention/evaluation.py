@@ -16,9 +16,10 @@ class Step:
     seconds: float
 
 
+    # Step 2 = where a teacher beside the screen would be; a bigger turn (60+ deg) loses the face.
 DEFAULT_PROTOCOL: tuple[Step, ...] = (
     Step("Look at the screen", State.ATTENTIVE, 20),
-    Step("Look where the teacher would stand (beside the screen)", State.ATTENTIVE, 15),
+    Step("Look just beside the screen (20-30 deg)", State.ATTENTIVE, 15),
     Step("Look far to the side, e.g. at a neighbour", State.DISTRACTED, 15),
     Step("Look down at your desk as if writing", State.HEAD_DOWN, 15),
     Step("Face the screen with your EYES CLOSED until the beep", State.EYES_CLOSED, 15),
