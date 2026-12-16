@@ -3,7 +3,7 @@
     python -m attention.live                       # webcam 0, calibrate, track
     python -m attention.live --protocol            # scripted self-test with accuracy report
     python -m attention.live --protocol --record   # same, and save raw video + timing JSON
-    python -m attention.live --record-only --protocol --source 1 --resolution 1920x1080
+    python -m attention.live --record-only --protocol back --source 1 --resolution 1920x1080
                                                    # just record footage (no face model)
     python -m attention.live --source runs/session_x.mp4 --no-display
                                                    # replay a recording (uses its .protocol.json)
@@ -25,9 +25,9 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from .classifier import (ATTENTIVE_STATES, Calibration, RuleClassifier, State, Thresholds,
                          sidecar_calibration_path)
-from .evaluation import DEFAULT_PROTOCOL, Protocol, attention_share, evaluate, state_shares
+from .evaluation import PROTOCOLS, Protocol, attention_share, evaluate, state_shares
 from .features import FaceFeatures, extract_features
-from .recording import SessionRecord, measured_fps, parse_resolution, protocol_json_path
+from .recording import SessionRecord, parse_resolution, protocol_json_path, startup_fps
 
 WINDOW = "Attention - Stage 1"
 CALIBRATION_SECONDS = 3.0
@@ -60,21 +60,30 @@ def beep() -> None:
 class Recorder:
     """Writes raw frames (no overlay) to an mp4 file.
 
-    The webcam's real frame rate is unknown up front, so the first WARMUP frames are buffered
-    to measure it before the file is opened. Each frame's capture time is kept in `times`
-    (video time, 0 = first frame) so replays can use exact timing even if the rate wobbles.
+    The mp4 header needs a frame rate before the first frame is written:
+    - `nominal_fps` (the rate a network camera's stream declares, if plausible) is used as is;
+    - otherwise frames are buffered for WARMUP_SECONDS (at most WARMUP frames, to bound memory)
+      and the rate is measured with `startup_fps`, which ignores the first SKIP_SECONDS because
+      RTSP streams send a burst of buffered frames when they open (a 30-frame average gave
+      40-50 fps for a real ~15 fps Tapo stream).
+    The header rate is only an approximation either way: each frame's real capture time is kept
+    in `times` (video time, 0 = first frame) and saved in the .protocol.json sidecar, which
+    replays use for exact timing, gaps included.
     """
 
-    WARMUP = 30
+    WARMUP = 90  # max frames buffered before the writer opens (~1 GB at 2560x1440)
+    WARMUP_SECONDS = 5.0
+    SKIP_SECONDS = 2.0
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, nominal_fps: float | None = None):
         self.path = path
         self.writer = None
         self.buffer: list = []
         self.times: list[float] = []
         self.t_first: float | None = None
         self.size: tuple[int, int] | None = None
-        self.fps = 30.0
+        self.nominal_fps = nominal_fps if nominal_fps and 1.0 <= nominal_fps <= 60.0 else None
+        self.fps = self.nominal_fps or 30.0
 
     def video_time(self, t: float) -> float:
         return 0.0 if self.t_first is None else t - self.t_first
@@ -86,13 +95,15 @@ class Recorder:
         self.times.append(t - self.t_first)
         if self.writer is None:
             self.buffer.append(frame.copy())
-            if len(self.buffer) >= self.WARMUP:
+            if (self.nominal_fps or len(self.buffer) >= self.WARMUP
+                    or self.times[-1] >= self.WARMUP_SECONDS):
                 self._open()
         else:
             self.writer.write(frame)
 
     def _open(self) -> None:
-        self.fps = measured_fps(self.times)
+        if self.nominal_fps is None:
+            self.fps = startup_fps(self.times, self.SKIP_SECONDS)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.writer = cv2.VideoWriter(str(self.path), cv2.VideoWriter_fourcc(*"mp4v"),
                                       self.fps, self.size)
@@ -137,7 +148,8 @@ class FrameSource:
             ah = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             print(f"Requested {w}x{h}, camera gives {aw}x{ah}")
         fps = self.cap.get(cv2.CAP_PROP_FPS)
-        self.fps = fps if fps and fps > 0 else 30.0
+        self.reported_fps = fps if fps and fps > 0 else None  # what the source declares
+        self.fps = self.reported_fps or 30.0
         self.record = record  # exact frame times for recorded videos
         self.recorder: Recorder | None = None
         self.index = 0
@@ -514,12 +526,14 @@ def parse_args(argv=None):
     p.add_argument("--calibration", type=Path, help="load calibration JSON instead of calibrating")
     p.add_argument("--save-calibration", type=Path, default=Path("runs/calibration.json"))
     p.add_argument("--thresholds", type=Path, help="load tuned thresholds JSON (from attention.tune)")
-    p.add_argument("--protocol", action="store_true", help="run the scripted self-test protocol")
+    p.add_argument("--protocol", nargs="?", const="webcam", choices=sorted(PROTOCOLS),
+                   help="run the scripted self-test protocol: webcam (default, Stage 1) or back "
+                        "(Stage 2, back-cabinet camera; use with --record-only)")
     p.add_argument("--no-display", action="store_true", help="no window (video files only)")
     p.add_argument("--record", action="store_true",
-                   help="webcam only: also save raw video + <session>.protocol.json")
+                   help="camera or rtsp:// stream only (not video files): also save raw video + <session>.protocol.json")
     p.add_argument("--record-only", action="store_true",
-                   help="webcam only: prompts + recording, no face model (for side-view footage)")
+                   help="camera or rtsp:// stream only (not video files): prompts + recording, no face model (for side-view footage)")
     p.add_argument("--resolution", help="webcam capture size, e.g. 1920x1080")
     p.add_argument("--start-delay", type=float, default=0.0,
                    help="seconds between pressing SPACE and the first calibration hold "
@@ -557,9 +571,11 @@ def main(argv=None) -> int:
     if src.is_file and args.calibration is None and record is None:
         raise SystemExit("Video files need --calibration (calibrate once with the webcam first)")
 
-    recorder = Recorder(out.with_suffix(".mp4")) if args.record else None
+    # a network stream's declared rate beats a measurement disturbed by its startup burst
+    recorder = (Recorder(out.with_suffix(".mp4"), src.reported_fps if src.is_stream else None)
+                if args.record else None)
     src.recorder = recorder
-    protocol = Protocol(DEFAULT_PROTOCOL) if args.protocol else None
+    protocol = Protocol(PROTOCOLS[args.protocol]) if args.protocol else None
     windows: dict[str, Window] = {}
     marks: dict = {}
 

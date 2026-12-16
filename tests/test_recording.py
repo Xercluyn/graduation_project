@@ -8,7 +8,7 @@ from attention.classifier import State
 from attention.evaluation import DEFAULT_PROTOCOL, Step
 from attention.live import Recorder, protocol_prompt
 from attention.evaluation import Protocol
-from attention.recording import (SessionRecord, measured_fps, parse_resolution,
+from attention.recording import (SessionRecord, measured_fps, parse_resolution, startup_fps,
                                  protocol_json_path)
 
 STEPS = [Step("screen", State.ATTENTIVE, 10), Step("away", State.DISTRACTED, 5)]
@@ -129,3 +129,43 @@ def test_recorder_short_recording(tmp_path):
     rec.close()
     assert (tmp_path / "short.mp4").exists()
     assert rec.fps == pytest.approx(10.0)
+
+
+def burst_times(n, burst=40, burst_gap=0.02, gap=1 / 15):
+    """RTSP-like start: `burst` buffered frames arrive fast, then the stream settles at 15 fps."""
+    times, t = [], 0.0
+    for i in range(n):
+        times.append(t)
+        t += burst_gap if i < burst else gap
+    return times
+
+
+def test_startup_fps_ignores_burst():
+    times = burst_times(90)
+    assert measured_fps(times[:30]) > 40  # the old 30-frame estimate
+    assert startup_fps(times) == pytest.approx(15.0, abs=0.5)
+    assert startup_fps([0.0, 0.1, 0.2]) == pytest.approx(10.0)  # too short to skip: all frames
+    assert startup_fps([]) == 30.0
+
+
+def test_recorder_burst_start(tmp_path):
+    rec = Recorder(tmp_path / "b.mp4")
+    times = burst_times(150)
+    for t in times:
+        rec.write(np.zeros((48, 64, 3), np.uint8), 50.0 + t)
+    rec.close()
+    assert rec.fps == pytest.approx(15.0, abs=0.5)
+    cap = cv2.VideoCapture(str(tmp_path / "b.mp4"))
+    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == len(times)
+    cap.release()
+
+
+def test_recorder_nominal_fps(tmp_path):
+    rec = Recorder(tmp_path / "n.mp4", nominal_fps=15.0)
+    rec.write(np.zeros((48, 64, 3), np.uint8), 0.0)
+    assert rec.writer is not None and not rec.buffer  # no warmup buffering
+    for i in range(1, 10):
+        rec.write(np.zeros((48, 64, 3), np.uint8), i * 0.02)  # burst does not matter
+    rec.close()
+    assert rec.fps == 15.0
+    assert Recorder(tmp_path / "x.mp4", nominal_fps=90000.0).nominal_fps is None  # implausible

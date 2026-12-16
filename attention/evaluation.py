@@ -14,6 +14,7 @@ class Step:
     instruction: str
     expected: State
     seconds: float
+    tag: str = ""  # class-level sub-label / behaviour for back-view recordings (e.g. "writing")
 
 
     # Step 2 = where a teacher beside the screen would be; a bigger turn (60+ deg) loses the face.
@@ -26,6 +27,29 @@ DEFAULT_PROTOCOL: tuple[Step, ...] = (
     Step("Leave the camera view", State.ABSENT, 10),
     Step("Look at the screen again", State.ATTENTIVE, 15),
 )
+
+
+# Stage 2 self-test from the back cabinet (C220, --view back), one seat per recording.
+# `expected` follows the back-view rules in attention/classlevel/label.py (profile or face toward
+# the camera -> UNKNOWN; DISTRACTED is never produced); `tag` is the finer ground truth for the
+# sub-labels (writing / resting / laptop_active / laptop_passive) and behaviour flags.
+BACK_VIEW_PROTOCOL: tuple[Step, ...] = (
+    Step("Look at the board / teacher", State.ATTENTIVE, 20, "attentive"),
+    Step("Look at your laptop screen", State.UNKNOWN, 20, "laptop"),
+    Step("Type on your laptop", State.UNKNOWN, 20, "laptop_active"),
+    Step("Write on paper (notebook on the desk)", State.HEAD_DOWN, 20, "writing"),
+    Step("Use your phone", State.UNKNOWN, 15, "phone"),
+    Step("Turn around toward the back of the room", State.UNKNOWN, 15, "turned"),
+    Step("Stand up, face the front", State.ATTENTIVE, 10, "standing"),
+    Step("Sit still, look at the board", State.ATTENTIVE, 20, "still"),
+    Step("Fidget (shift, move), keep looking at the board", State.ATTENTIVE, 20, "fidget"),
+    Step("Head on your arms on the desk (sleep pose)", State.HEAD_DOWN, 60, "resting"),
+    Step("Hands off the keyboard, lean back, watch the screen", State.UNKNOWN, 130, "laptop_passive"),
+    Step("Leave the camera view", State.ABSENT, 10, "absent"),
+    Step("Look at the board again", State.ATTENTIVE, 15, "attentive"),
+)
+
+PROTOCOLS: dict[str, tuple[Step, ...]] = {"webcam": DEFAULT_PROTOCOL, "back": BACK_VIEW_PROTOCOL}
 
 
 class Protocol:

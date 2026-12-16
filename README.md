@@ -386,30 +386,63 @@ TIPI-J の公式論文の値から求める（0.99〜1.45 点。`roster.py` の 
 
 1. 本番のカメラを置く場所、つまり後方キャビネットの上（約1.8 m）にカメラを置き、前方に向ける。
    C220 の `stream1`（2560×1440）から録画する。代替として、同じ場所からスマートフォンで 1x（1080p 以上）で録画してもよい。
-   このセッションの映像は**保存される**ので、写ってよいのは自分だけである。
-   **後方視点の簡易チェック（5 分）：** 中央の席と前方の席に座り、それぞれで次の動作を約 10 s ずつ行う：
-   黒板／教員を見る、ノートPCを見る、頭を下げる、スマートフォンを使う、**立ち上がる、後方へ
-   振り返る**、**じっと座る vs そわそわする**（活動量の閾値用）。サブラベル用に次も加える：**紙に筆記する**
-   （10 s、机の上にノート）、**腕に頭を乗せる**（60 s、睡眠姿勢）、ノートPCで**タイピングする**（20 s）、
-   **キーボードから手を離し、後ろにもたれて画面を見る**（2 分以上、`laptop_passive` 用）。順番をメモしておき、
-   `.\.venv\Scripts\python -m attention.sideview.demo <video>` を実行してキーポイントを確認する。
+   このセッションの映像は**保存される**ので、写ってよいのは自分だけである。同じ列に他の人がいる場合は
+   カメラを別の方向に向け、何も録画しない。
+   **後方視点のプロトコル（`--protocol back`）：** 動作の順番はメモしておく必要はなく、`--protocol back` が
+   ビープ音と画面の指示で次のステップを順に案内する（`attention/evaluation.py` の `BACK_VIEW_PROTOCOL`、
+   合計 375 s、キャリブレーションを含めて1席あたり約 6.5 分）。各ステップの `tag` は `.protocol.json` に保存される：
+
+   | # | 指示 | 期待ラベル | tag | 秒 |
+   |---|---|---|---|---|
+   | 1 | 黒板／教員を見る | attentive | `attentive` | 20 |
+   | 2 | ノートPCの画面を見る | unknown | `laptop` | 20 |
+   | 3 | ノートPCでタイピングする | unknown | `laptop_active` | 20 |
+   | 4 | 紙に筆記する（机の上にノート） | head_down | `writing` | 20 |
+   | 5 | スマートフォンを使う | unknown | `phone` | 15 |
+   | 6 | 教室の後方へ振り返る | unknown | `turned` | 15 |
+   | 7 | 立ち上がり、前方を向く | attentive | `standing` | 10 |
+   | 8 | じっと座り、黒板を見る | attentive | `still` | 20 |
+   | 9 | そわそわする（姿勢を変える、動く）が、黒板は見続ける | attentive | `fidget` | 20 |
+   | 10 | 机の上で腕に頭を乗せる（睡眠姿勢） | head_down | `resting` | 60 |
+   | 11 | キーボードから手を離し、後ろにもたれて画面を見る | unknown | `laptop_passive` | 130 |
+   | 12 | カメラの視野から出る | absent | `absent` | 10 |
+   | 13 | もう一度黒板を見る | attentive | `attentive` | 15 |
+
+   `still` と `fidget` は活動量の閾値用、`writing`／`resting`／`laptop_active`／`laptop_passive` はサブラベル用である。
+   録画後、`.\.venv\Scripts\python -m attention.sideview.demo <video>` を実行してキーポイントを確認する。
 2. 席に座り、席ごとに1セッションを行う（2〜3 席：近い、中央、遠い／後方）：
 
    ```powershell
    # C220（カメラのログイン情報と IP は Tapo アプリで確認）
-   .\.venv\Scripts\python -m attention.live --record-only --protocol --source rtsp://user:pass@<camera-ip>:554/stream1 --start-delay 15
+   .\.venv\Scripts\python -m attention.live --record-only --protocol back --source rtsp://user:pass@<camera-ip>:554/stream1 --start-delay 15
    # 代替：USB カメラ／スマートフォンのカメラをデバイス 1 として使う
-   .\.venv\Scripts\python -m attention.live --record-only --protocol --source 1 --resolution 1920x1080 --start-delay 15
+   .\.venv\Scripts\python -m attention.live --record-only --protocol back --source 1 --resolution 1920x1080 --start-delay 15
    ```
+
+   `--protocol` だけを付けた場合は、従来どおり Stage 1 の Webカメラ用プロトコルになる。
 
    `--record-only` は顔モデルを使わない（横からだと失敗することが多い）。キャリブレーションとプロトコルの指示を
    表示して録画するだけである。ノートPCのところで SPACE を **1回**押すと、15 s（`--start-delay`）の間に
    席に着ける。その後はすべて自動で進む：ビープ音で「スクリーンを見る」保持（3 s）が始まり、ビープ音で
    「机の上を見下ろす」に切り替わり（3 s の休止の後に 3 s）、続いてプロトコルが始まり、ステップごとにビープ音が鳴る。
-   指示を読めるよう席からノートPCの画面が見えるようにしておくか、ステップの順番（README「スクリプト化されたセルフテスト」）を
+   指示を読めるよう席からノートPCの画面が見えるようにしておくか、ステップの順番（上の表）を
    覚えてビープ音に従う。
 3. 席ごとに `runs/session_<time>.mp4` + `.protocol.json` が得られる。それぞれがどの席だったかを書き留めておく。
    これらのファイルは後で、正解データ付きで任意のモデル（顔モデル、身体の骨格推定、頭部姿勢）に通して再生できる。
+4. **録画後の解析（Stage 2）：** 席ごとの録画に対して次を実行する：
+
+   ```powershell
+   .\.venv\Scripts\python -m attention.sideview.demo runs/session_x.mp4
+   .\.venv\Scripts\python -m attention.classlevel.seatmap runs/session_x.mp4 --frame-at 20 --auto --out runs/seats.json
+   .\.venv\Scripts\python -m attention.classlevel.protocol_events runs/session_x.protocol.json
+   .\.venv\Scripts\python -m attention.classlevel.run --source runs/session_x.mp4 --view back --seats runs/seats.json --events runs/session_x.events.csv --window 5 --no-history --debug-video runs/session_x.debug.mp4
+   .\.venv\Scripts\python -m attention.classlevel.report runs/session_x.class.csv --events runs/session_x.events.csv --seats-csv runs/session_x.class.seats.csv --behaviour-csv runs/session_x.class.behaviour.csv
+   ```
+
+   `protocol_events` は `.protocol.json` から `runs/session_x.events.csv` を書き出す（各ステップの開始時刻と
+   その `tag` を `t_seconds,label` で1行ずつ、最後に `protocol end`）。これを `run`／`report` の `--events` に渡すと、
+   グラフとフェーズごとの表にどの動作をしていたかが示される。`--debug-video` と `--no-history` は自分自身の録画専用である：
+   `--debug-video` はキーポイントを描いた映像を保存し、`--no-history` はセルフテストを授業履歴に入れないためのものである。
 
 **レポートのグラフ**（状態のタイムライン＋注意 % の移動平均）：
 
@@ -443,6 +476,7 @@ TIPI-J の公式論文の値から求める（0.99〜1.45 点。`roster.py` の 
 - `attention/classlevel/summary.py`：ファクトシート、日本語テンプレート、チェックとフォールバック付きのローカル Ollama による書き換え
 - `attention/classlevel/seats.py`：座席マップ（JSON）、頭→座席の1対1の対応づけ、同意した学生の名前 CSV
 - `attention/classlevel/seatmap.py`：座席マップを作成するクリックツール（`--auto` で事前入力）
+- `attention/classlevel/protocol_events.py`：録画の `.protocol.json` から授業イベント CSV（ステップごとの `tag`）を作る
 - `attention/classlevel/roster.py`、`seating.py`：同意した学生の TIPI-J（Big Five）名簿と、特性のバランスを取った座席配置／ランダムな座席配置
 - `attention/classlevel/compare.py`：座席配置実験、グループごと・学生ごとの事前／事後比較、DiD + ブートストラップ CI
 
@@ -454,7 +488,8 @@ TIPI-J の公式論文の値から求める（0.99〜1.45 点。`roster.py` の 
 2. **Stage 2**（現在。コードは実装済みだが、まだ実際に動かしていない）：カメラ1台（後方キャビネット上の Tapo C220、`--view back`、写すのは長机1列のみ）による、クラス単位の雰囲気と
    学生ごとの注意（座席単位、同意した学生のみ）：身体のキーポイントからのキャリブレーション不要のラベル、
    ウィンドウごとの割合、座席ごとのヒートマップ、座席ごとの参加（動きが少ない＋ノートPCまたは前方を
-   向いている）、起立、振り返り、姿勢、活動量、授業イベント付きレポート。
+   向いている）、起立、振り返り、姿勢、活動量、授業イベント付きレポート。自分を写したセルフテストの録画は
+   `--protocol back`（後方視点用のガイド付きプロトコル）で行う。
 3. **Stage 3**（C220 は教室の Wi-Fi で接続済み、ストリームも確認済み、2026-12-14）：後方キャビネットの視点から自分で録画したセッション
    （近い席と遠い席に座り、決まったスケジュールに従う）でクラス単位の閾値を調整し、公開データセット（SCB-Dataset）で評価する。
 4. **Stage 4**：教室での試行（教員と学校の承認、および学生の同意を得た上で、参加拒否も可能とする）。

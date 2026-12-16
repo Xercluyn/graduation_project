@@ -44,6 +44,7 @@ import cv2
 
 from ..classifier import State
 from ..live import FrameSource, is_stream_url
+from ..recording import SessionRecord, protocol_json_path
 from .aggregate import (
     LABELS, FrameCounts, SeatBehaviourObs, aggregate_behaviour_windows, aggregate_group_windows,
     aggregate_seat_windows, aggregate_windows, frame_counts, write_behaviour_csv, write_csv,
@@ -70,6 +71,23 @@ def sample_due(t: float, next_t: float | None, fps: float) -> tuple[bool, float 
     if new_next <= t:
         new_next = t + interval
     return True, new_next
+
+
+def load_sidecar(source: str) -> SessionRecord | None:
+    """For a recorded video file, its `<video>.protocol.json` (real per-frame capture times).
+
+    Recordings from an RTSP camera can carry a wrong frame rate in the mp4 header and real
+    gaps between frames, so index / header-fps is not real time; the sidecar's frame_times are.
+    """
+    if source.isdigit() or is_stream_url(source):
+        return None
+    path = protocol_json_path(Path(source))
+    if not path.exists():
+        return None
+    record = SessionRecord.load(path)
+    print(f"Using per-frame timing from {path} ({len(record.frame_times)} frames, "
+          f"{record.frame_times[-1] if record.frame_times else 0:.0f}s real time)")
+    return record
 
 
 def default_out(source: str) -> Path:
@@ -269,7 +287,7 @@ def run(args) -> int:
     out = args.out or default_out(args.source)
     out.parent.mkdir(parents=True, exist_ok=True)
     detector = SideViewDetector(imgsz=args.imgsz)
-    src = FrameSource(args.source)
+    src = FrameSource(args.source, record=load_sidecar(args.source))  # t in real seconds
     live = not src.is_file
     if live and args.max_seconds is None:
         print("Live source: press Ctrl+C to stop (or pass --max-seconds).")
