@@ -17,6 +17,7 @@ const title = computed(() => (isEdit.value ? "生徒情報の編集" : "生徒�
 
 const form = reactive({ id: "", name: "", registered: false, scores: {} });
 const error = ref("");
+const saving = ref(false);
 
 function resetForm() {
   const s = props.student;
@@ -35,15 +36,18 @@ watch(
   { immediate: true },
 );
 
-function onSubmit() {
+async function onSubmit() {
+  if (saving.value) return;
   const scores = Object.fromEntries(TRAITS.map((t) => [t.key, Number(form.scores[t.key])]));
-  const err = saveStudent({
+  saving.value = true;
+  const err = await saveStudent({
     originalId: props.student?.id ?? null,
     id: form.id,
     name: form.name,
     registered: form.registered,
     scores: form.registered ? scores : null,
   });
+  saving.value = false;
   if (err) {
     error.value = err;
     return;
@@ -102,7 +106,7 @@ function onSubmit() {
 
       <div class="modal-footer">
         <button type="button" class="secondary-btn" @click="emit('close')">キャンセル</button>
-        <button type="submit" class="primary-pill-btn sm">保存する</button>
+        <button type="submit" class="primary-pill-btn sm" :disabled="saving">保存する</button>
       </div>
     </form>
   </BaseModal>

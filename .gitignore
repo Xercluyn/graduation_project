@@ -13,3 +13,6 @@ runs/
 *.avi
 build/
 *.egg-info/
+
+# Web back end database (student names and scores - keep local)
+backend/data/

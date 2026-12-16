@@ -1,5 +1,12 @@
 <script setup>
-import { ui, navigate, showToast } from "../store.js";
+import { ui, navigate, showToast, logout } from "../store.js";
+import BrandLogo from "./BrandLogo.vue";
+
+// サーバのセッションを消し、画面のデータも消してログイン画面へ
+async function onLogout() {
+  await logout();
+  showToast("ログアウトしました");
+}
 
 const NAV = [
   { page: "home", icon: "⌂", label: "ホーム" },
@@ -12,7 +19,7 @@ const NAV = [
 <template>
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-star" aria-hidden="true">★</div>
+      <BrandLogo />
       <div class="brand-title">TIPI-J<br />System</div>
     </div>
 
@@ -32,10 +39,14 @@ const NAV = [
       </button>
     </nav>
 
-    <!-- ログインは未実装（バックエンドで対応） -->
-    <button type="button" class="logout-btn" @click="showToast('ログアウトしました')">
-      <span aria-hidden="true">⇥</span>
-      <span>ログアウト</span>
-    </button>
+    <div class="sidebar-footer">
+      <p v-if="ui.user" class="sidebar-user" :title="ui.user.email">
+        <span class="sidebar-user-name">{{ ui.user.name }}</span> さん
+      </p>
+      <button type="button" class="logout-btn" @click="onLogout">
+        <span aria-hidden="true">⇥</span>
+        <span>ログアウト</span>
+      </button>
+    </div>
   </aside>
 </template>

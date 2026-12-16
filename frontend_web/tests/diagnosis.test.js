@@ -1,16 +1,14 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { mount } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import DiagnosisPage from "../src/pages/DiagnosisPage.vue";
-import { state } from "../src/store.js";
-import { createSampleState } from "../src/lib/sampleData.js";
+import { state, loadFromServer } from "../src/store.js";
+import { installFakeApi } from "./fixtures/fakeApi.js";
 import { TRAITS, scoreAnswers } from "../src/lib/tipi.js";
 
-function resetState() {
-  localStorage.clear();
-  const fresh = createSampleState();
-  for (const key of Object.keys(state)) delete state[key];
-  Object.assign(state, fresh);
+let api;
+async function resetState() {
+  api = installFakeApi();
+  await loadFromServer();
 }
 
 async function startDiagnosis(wrapper) {
@@ -25,6 +23,7 @@ const ANSWERS = [5, 3, 6, 2, 7, 4, 6, 2, 5, 1];
 
 describe("DiagnosisPage", () => {
   beforeEach(resetState);
+  afterEach(() => vi.unstubAllGlobals());
 
   it("shows the result view with five coloured score rows after 10 answers", async () => {
     const wrapper = mount(DiagnosisPage);
@@ -73,7 +72,13 @@ describe("DiagnosisPage", () => {
     await wrapper.find("#targetStudentSelect").setValue(target.id);
     const saveBtn = wrapper.findAll("button").find((b) => b.text() === "管理画面に反映する");
     await saveBtn.trigger("click");
-    await nextTick();
+    await flushPromises();
+
+    expect(api.calls.at(-1)).toEqual({
+      method: "PUT",
+      path: `/students/${target.id}/scores`,
+      body: { scores: scoreAnswers(ANSWERS) },
+    });
 
     const updated = state.students.find((s) => s.id === target.id);
     expect(updated.registered).toBe(true);
@@ -92,6 +97,7 @@ describe("DiagnosisPage", () => {
     expect(id).toMatch(/^\d{6}$/);
     await wrapper.find("#diagNewStudentName").setValue("テスト 太郎");
     await wrapper.findAll("button").find((b) => b.text() === "生徒を追加して登録").trigger("click");
+    await flushPromises();
 
     const added = state.students.find((s) => s.id === id);
     expect(added).toMatchObject({ name: "テスト 太郎", registered: true, scores: scoreAnswers(ANSWERS) });

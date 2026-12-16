@@ -2,8 +2,9 @@
   --bg-grad-start: #dff0ff;
   --bg-grad-mid: #ebe8ff;
   --bg-grad-end: #f6e7ff;
-  --sidebar-start: #dceeff;
-  --sidebar-end: #e9e4ff;
+  --sidebar-start: #9d8be6;
+  --sidebar-end: #bedfff;
+  --sidebar-text: #353c66;
   --text-navy: #141748;
   --text-muted: #5d6487;
   --accent-start: #4fa3ff;
@@ -56,19 +57,17 @@ html, body {
   margin-bottom: 28px;
 }
 
-.brand-star {
-  font-size: 30px;
-  color: #f4cb48;
-  line-height: 1;
-  margin-bottom: 8px;
-  text-shadow: 0 3px 10px rgba(244, 203, 72, 0.35);
+.brand-logo {
+  display: block;
+  margin: 0 auto 8px;
+  filter: drop-shadow(0 3px 8px rgba(80, 70, 170, 0.25));
 }
 
 .brand-title {
   font-size: 16px;
   font-weight: 800;
   line-height: 1.35;
-  color: #4b5678;
+  color: #ffffff;
 }
 
 .nav-list {
@@ -81,7 +80,7 @@ html, body {
   width: 100%;
   border: none;
   background: transparent;
-  color: #4f597b;
+  color: var(--sidebar-text);
   font-family: inherit;
   font-size: 15px;
   font-weight: 700;
@@ -116,7 +115,7 @@ html, body {
   width: 100%;
   border: none;
   background: transparent;
-  color: #4f597b;
+  color: var(--sidebar-text);
   font-family: inherit;
   font-size: 14px;
   font-weight: 700;
@@ -132,12 +131,45 @@ html, body {
   background: rgba(255, 255, 255, 0.55);
 }
 
+/* ログイン中の教員名（ログアウトの上） */
+.sidebar-user {
+  margin: 0 0 4px;
+  padding: 0 18px;
+  color: var(--sidebar-text);
+  font-size: 12px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-user-name {
+  font-weight: 700;
+}
+
 /* メイン領域 */
 .main-area {
   flex: 1;
   position: relative;
   padding: 48px 44px 56px;
   overflow-y: auto;
+}
+
+/* ログイン / 新規登録（サイドバーなしの全画面） */
+.auth-area {
+  position: relative;
+  min-height: 100vh;
+}
+
+/* ログイン画面では、水色を丸い形ではなく左上の角からにじむ光にする */
+.auth-area .blob-top-left {
+  top: -220px;
+  left: -220px;
+  width: 640px;
+  height: 640px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(150, 202, 255, 0.7) 0%, rgba(168, 212, 255, 0.35) 40%, transparent 70%);
+  filter: blur(24px);
 }
 
 .bg-blob {
@@ -162,37 +194,6 @@ html, body {
   height: 250px;
   background: radial-gradient(circle at 70% 70%, rgba(196, 157, 255, 0.45), transparent 72%);
   border-radius: 60% 40% 35% 65%;
-}
-
-.bg-dot {
-  position: fixed;
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.dot-1 {
-  top: 130px;
-  left: 55%;
-  width: 18px;
-  height: 18px;
-  background: rgba(182, 168, 255, 0.45);
-}
-
-.dot-2 {
-  top: 47%;
-  right: 36px;
-  width: 14px;
-  height: 14px;
-  background: rgba(122, 184, 255, 0.55);
-}
-
-.dot-3 {
-  bottom: 70px;
-  left: 52%;
-  width: 12px;
-  height: 12px;
-  background: rgba(145, 196, 255, 0.55);
 }
 
 .page {
@@ -644,18 +645,19 @@ html, body {
   margin-bottom: 22px;
 }
 
-/* 5因子の色（script.js の TRAITS[].color と同じ） */
-.trait-E { --trait: #c2410c; --trait-soft: #fff4ec; --trait-line: #ffd8bf; }
-.trait-A { --trait: #237a35; --trait-soft: #effaf1; --trait-line: #c3e9cb; }
-.trait-C { --trait: #1c4fd8; --trait-soft: #eef3ff; --trait-line: #c7d6fb; }
-.trait-N { --trait: #0b7285; --trait-soft: #e8f7f9; --trait-line: #b6e3ea; }
-.trait-O { --trait: #9c36b5; --trait-soft: #f9effc; --trait-line: #ebcdf3; }
+/* 5因子の色（src/lib/tipi.js の TRAITS[].color / .light と同じ）
+   --trait: 文字色、--trait-soft: カードの背景、--trait-line: 枠線、--trait-light: グラフの塗り */
+.trait-E { --trait: #c2410c; --trait-soft: #fff4ec; --trait-line: #ffd8bf; --trait-light: #f6a173; }
+.trait-A { --trait: #237a35; --trait-soft: #effaf1; --trait-line: #c3e9cb; --trait-light: #7cc98c; }
+.trait-C { --trait: #1c4fd8; --trait-soft: #eef3ff; --trait-line: #c7d6fb; --trait-light: #8aa8f8; }
+.trait-N { --trait: #0b7285; --trait-soft: #e8f7f9; --trait-line: #b6e3ea; --trait-light: #6fc6d3; }
+.trait-O { --trait: #9c36b5; --trait-soft: #f9effc; --trait-line: #ebcdf3; --trait-light: #cf95e6; }
 
 .trait-box {
   background: var(--trait-soft, #f7f8ff);
   border: 1px solid var(--trait-line, var(--border-soft));
   border-radius: 16px;
-  padding: 14px;
+  padding: 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -666,8 +668,10 @@ html, body {
   color: var(--trait, var(--text-navy));
 }
 
+/* 12文字の説明（「繊細・ストレスへの敏感さ」など）が1行に収まるよう、文字間をわずかに詰める */
 .trait-box span {
   font-size: 12px;
+  letter-spacing: -0.02em;
   color: var(--text-muted);
 }
 
@@ -809,6 +813,7 @@ html, body {
   gap: 12px;
 }
 
+/* 結果の各行は、説明画面の .trait-box と同じ配色（淡い背景 + パステルの枠 + 特性色の文字） */
 .score-bar-row {
   display: grid;
   grid-template-columns: 100px 1fr 44px;
@@ -816,13 +821,10 @@ html, body {
   gap: 12px;
   font-size: 14px;
   font-weight: 700;
-}
-
-.score-track {
-  height: 12px;
-  background: #e9edfc;
-  border-radius: 999px;
-  overflow: hidden;
+  background: var(--trait-soft, #f7f8ff);
+  border: 1px solid var(--trait-line, var(--border-soft));
+  border-radius: 14px;
+  padding: 10px 16px;
 }
 
 .score-label,
@@ -831,12 +833,15 @@ html, body {
 }
 
 .score-track {
-  background: var(--trait-soft, #e9edfc);
+  height: 12px;
+  background: #ffffff;
+  border-radius: 999px;
+  overflow: hidden;
 }
 
 .score-fill {
   height: 100%;
-  background: var(--trait, linear-gradient(90deg, var(--accent-start), var(--accent-end)));
+  background: linear-gradient(90deg, var(--trait-line, #c7d6fb), var(--trait-light, var(--accent-soft)));
   border-radius: 999px;
 }
 
@@ -1061,7 +1066,7 @@ html, body {
     width: 78px;
     padding: 24px 10px;
   }
-  .brand-title, .nav-item span:last-child, .logout-btn span:last-child {
+  .brand-title, .nav-item span:last-child, .logout-btn span:last-child, .sidebar-user {
     display: none;
   }
   .nav-item {
@@ -1104,4 +1109,35 @@ html, body {
 
 .danger-pill-btn:hover {
   background: #b02a47;
+}
+
+/* バックエンド連携: グループの基準 Tier バッジと groups.json ダウンロード */
+.tier-badge {
+  display: inline-block;
+  margin-left: 6px;
+  background: #eceaff;
+  color: #6758e8;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.history-export {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+a.secondary-btn {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.primary-pill-btn:disabled,
+.secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
 }

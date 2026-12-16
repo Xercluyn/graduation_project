@@ -2,13 +2,16 @@
 // TODO before real use: the item and scale wording below must match the official 小塩研究室 text word
 // for word. Several items currently differ from it.
 
-/** Trait order, labels and colors. The colors must match .trait-E … .trait-O in styles/style.css. */
+/**
+ * Trait order, labels and colors. The colors must match .trait-E … .trait-O in styles/style.css:
+ * `color` is --trait (text), `light` is --trait-light (chart fills).
+ */
 export const TRAITS = [
-  { key: "E", label: "外向性", color: "#c2410c" },
-  { key: "A", label: "協調性", color: "#237a35" },
-  { key: "C", label: "勤勉性", color: "#1c4fd8" },
-  { key: "N", label: "神経症傾向", color: "#0b7285" },
-  { key: "O", label: "開放性", color: "#9c36b5" },
+  { key: "E", label: "外向性", color: "#c2410c", light: "#f6a173" },
+  { key: "A", label: "協調性", color: "#237a35", light: "#7cc98c" },
+  { key: "C", label: "勤勉性", color: "#1c4fd8", light: "#8aa8f8" },
+  { key: "N", label: "神経症傾向", color: "#0b7285", light: "#6fc6d3" },
+  { key: "O", label: "開放性", color: "#9c36b5", light: "#cf95e6" },
 ];
 
 export const TRAIT_KEYS = TRAITS.map((t) => t.key);

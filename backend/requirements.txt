@@ -1,0 +1,5 @@
+# Web back end. Install from the repo root together with the grouping library:
+#   pip install -e ".[dev]" -r backend/requirements.txt
+fastapi>=0.110
+uvicorn[standard]
+httpx  # fastapi.testclient

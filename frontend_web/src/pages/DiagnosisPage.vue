@@ -8,7 +8,7 @@ const TRAIT_DESCRIPTIONS = {
   E: "社交的・エネルギッシュ",
   A: "思いやり・協力・温かさ",
   C: "計画性・責任感・几帳面さ",
-  N: "繊細さ・ストレスへの敏感さ",
+  N: "繊細・ストレスへの敏感さ",
   O: "好奇心・独創性・柔軟さ",
 };
 
@@ -66,14 +66,17 @@ const regMode = ref("existing");
 const targetId = ref(state.students[0]?.id ?? "");
 const newId = ref("");
 const newName = ref("");
+const saving = ref(false);
 
-function saveToExisting() {
+async function saveToExisting() {
   const student = state.students.find((s) => s.id === targetId.value);
   if (!student) {
     showToast("対象の生徒を選択してください");
     return;
   }
-  const error = setStudentScores(student.id, scores.value);
+  saving.value = true;
+  const error = await setStudentScores(student.id, scores.value);
+  saving.value = false;
   if (error) {
     showToast(error);
     return;
@@ -81,10 +84,12 @@ function saveToExisting() {
   showToast(`${student.name}（${student.id}）のTIPI-J結果を管理画面に反映しました`);
 }
 
-function saveAsNew() {
+async function saveAsNew() {
   const id = newId.value.trim();
   const name = newName.value.trim();
-  const error = saveStudent({ originalId: null, id, name, registered: true, scores: scores.value });
+  saving.value = true;
+  const error = await saveStudent({ originalId: null, id, name, registered: true, scores: scores.value });
+  saving.value = false;
   if (error) {
     showToast(error);
     return;
@@ -228,7 +233,7 @@ function saveAsNew() {
               </option>
             </select>
           </div>
-          <button type="button" class="primary-pill-btn sm" @click="saveToExisting">管理画面に反映する</button>
+          <button type="button" class="primary-pill-btn sm" :disabled="saving" @click="saveToExisting">管理画面に反映する</button>
         </div>
 
         <div v-else class="form-row">
@@ -240,7 +245,7 @@ function saveAsNew() {
             <label for="diagNewStudentName">名前</label>
             <input id="diagNewStudentName" v-model="newName" type="text" class="form-control" placeholder="例：山田 花子" />
           </div>
-          <button type="button" class="primary-pill-btn sm" @click="saveAsNew">生徒を追加して登録</button>
+          <button type="button" class="primary-pill-btn sm" :disabled="saving" @click="saveAsNew">生徒を追加して登録</button>
         </div>
       </div>
     </div>

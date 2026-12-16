@@ -1,25 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mount } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import StudentsPage from "../src/pages/StudentsPage.vue";
-import { state } from "../src/store.js";
-import { createSampleState } from "../src/lib/sampleData.js";
+import { state, ui, loadFromServer } from "../src/store.js";
+import { installFakeApi } from "./fixtures/fakeApi.js";
 
-function resetState() {
-  localStorage.clear();
-  const fresh = createSampleState();
-  for (const key of Object.keys(state)) delete state[key];
-  Object.assign(state, fresh);
+let api;
+async function resetState() {
+  api = installFakeApi();
+  await loadFromServer();
 }
 
 let wrapper;
-beforeEach(() => {
-  resetState();
+beforeEach(async () => {
+  await resetState();
   wrapper = mount(StudentsPage, { attachTo: document.body });
 });
 afterEach(() => {
   wrapper.unmount();
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 const rows = () => wrapper.findAll(".student-table tbody tr:not(.empty-row)");
@@ -55,6 +54,7 @@ describe("StudentsPage", () => {
     await dialog.find("#formStudentId").setValue("12ab");
     await dialog.find("#formStudentName").setValue("テスト 太郎");
     await dialog.find("form").trigger("submit");
+    await flushPromises();
     const alert = wrapper.find('p[role="alert"]');
     expect(alert.exists()).toBe(true);
     expect(alert.text()).toContain("6桁");
@@ -67,8 +67,11 @@ describe("StudentsPage", () => {
     await wrapper.findAll("button").find((b) => b.text().includes("生徒を追加")).trigger("click");
     await wrapper.find("#formStudentName").setValue("テスト 花子");
     await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(api.calls.at(-1)).toMatchObject({ method: "POST", path: "/students" });
     expect(state.students.length).toBe(before + 1);
     expect(state.students.at(-1)).toMatchObject({ id: "251041", name: "テスト 花子", registered: false });
+    expect(api.db.students.at(-1)).toMatchObject({ id: "251041", name: "テスト 花子" });
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 
@@ -78,8 +81,41 @@ describe("StudentsPage", () => {
     const dialog = wrapper.find('[role="dialog"]');
     expect(dialog.text()).toContain(`${target.id} ${target.name} を削除しますか？`);
     await dialog.findAll("button").find((b) => b.text() === "削除する").trigger("click");
-    await nextTick();
+    await flushPromises();
+    expect(api.calls.at(-1)).toMatchObject({ method: "DELETE", path: `/students/${target.id}` });
     expect(state.students.some((s) => s.id === target.id)).toBe(false);
+    expect(api.db.students.some((s) => s.id === target.id)).toBe(false);
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it("keeps the student and shows a toast when the server refuses the delete", async () => {
+    const target = state.students[0];
+    api.failNext(404, "対象の生徒が見つかりません");
+    await wrapper.find(`button[aria-label="${target.name}を削除"]`).trigger("click");
+    await wrapper.find('[role="dialog"]').findAll("button").find((b) => b.text() === "削除する").trigger("click");
+    await flushPromises();
+    expect(state.students.some((s) => s.id === target.id)).toBe(true);
+    expect(ui.toast.message).toBe("対象の生徒が見つかりません");
+  });
+
+  it("shows the server's message inline when the id is taken on the server", async () => {
+    await wrapper.findAll("button").find((b) => b.text().includes("生徒を追加")).trigger("click");
+    await wrapper.find("#formStudentName").setValue("テスト 次郎");
+    api.failNext(409, "その学籍番号はすでに使用されています");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find('p[role="alert"]').text()).toBe("その学籍番号はすでに使用されています");
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+  });
+
+  it("edits a student through PUT /api/students/{id}, including an id change", async () => {
+    const target = state.students[20];
+    await wrapper.find(`button[aria-label="${target.name}を編集"]`).trigger("click");
+    await wrapper.find("#formStudentId").setValue("259999");
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(api.calls.at(-1)).toMatchObject({ method: "PUT", path: `/students/${target.id}`, body: { id: "259999" } });
+    expect(state.students[20]).toMatchObject({ id: "259999", name: target.name });
+    expect(state.students.some((s) => s.id === target.id)).toBe(false);
   });
 });
