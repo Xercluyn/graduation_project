@@ -103,7 +103,7 @@ class SessionRecord:
                 "start": self.protocol_start,
                 "grace": self.grace,
                 "steps": [{"instruction": s.instruction, "expected": s.expected.value,
-                           "seconds": s.seconds} for s in self.protocol_steps],
+                           "seconds": s.seconds, "tag": s.tag} for s in self.protocol_steps],
             },
             "frame_times": [round(t, 4) for t in self.frame_times],
         }
@@ -119,7 +119,7 @@ class SessionRecord:
             calibration_windows={k: (float(a), float(b))
                                  for k, (a, b) in d.get("calibration_windows", {}).items()},
             protocol_steps=None if proto is None else [
-                Step(s["instruction"], State(s["expected"]), float(s["seconds"]))
+                Step(s["instruction"], State(s["expected"]), float(s["seconds"]), s.get("tag", ""))
                 for s in proto["steps"]],
             grace=3.0 if proto is None else float(proto["grace"]),
             protocol_start=None if proto is None or proto["start"] is None else float(proto["start"]),

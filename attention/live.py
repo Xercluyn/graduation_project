@@ -3,7 +3,7 @@
     python -m attention.live                       # webcam 0, calibrate, track
     python -m attention.live --protocol            # scripted self-test with accuracy report
     python -m attention.live --protocol --record   # same, and save raw video + timing JSON
-    python -m attention.live --record-only --protocol --source 1 --resolution 1920x1080
+    python -m attention.live --record-only --protocol back --source 1 --resolution 1920x1080
                                                    # just record footage (no face model)
     python -m attention.live --source runs/session_x.mp4 --no-display
                                                    # replay a recording (uses its .protocol.json)
@@ -25,7 +25,7 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from .classifier import (ATTENTIVE_STATES, Calibration, RuleClassifier, State, Thresholds,
                          sidecar_calibration_path)
-from .evaluation import DEFAULT_PROTOCOL, Protocol, attention_share, evaluate, state_shares
+from .evaluation import PROTOCOLS, Protocol, attention_share, evaluate, state_shares
 from .features import FaceFeatures, extract_features
 from .recording import SessionRecord, measured_fps, parse_resolution, protocol_json_path
 
@@ -514,12 +514,14 @@ def parse_args(argv=None):
     p.add_argument("--calibration", type=Path, help="load calibration JSON instead of calibrating")
     p.add_argument("--save-calibration", type=Path, default=Path("runs/calibration.json"))
     p.add_argument("--thresholds", type=Path, help="load tuned thresholds JSON (from attention.tune)")
-    p.add_argument("--protocol", action="store_true", help="run the scripted self-test protocol")
+    p.add_argument("--protocol", nargs="?", const="webcam", choices=sorted(PROTOCOLS),
+                   help="run the scripted self-test protocol: webcam (default, Stage 1) or back "
+                        "(Stage 2, back-cabinet camera; use with --record-only)")
     p.add_argument("--no-display", action="store_true", help="no window (video files only)")
     p.add_argument("--record", action="store_true",
-                   help="webcam only: also save raw video + <session>.protocol.json")
+                   help="camera or rtsp:// stream only (not video files): also save raw video + <session>.protocol.json")
     p.add_argument("--record-only", action="store_true",
-                   help="webcam only: prompts + recording, no face model (for side-view footage)")
+                   help="camera or rtsp:// stream only (not video files): prompts + recording, no face model (for side-view footage)")
     p.add_argument("--resolution", help="webcam capture size, e.g. 1920x1080")
     p.add_argument("--start-delay", type=float, default=0.0,
                    help="seconds between pressing SPACE and the first calibration hold "
@@ -559,7 +561,7 @@ def main(argv=None) -> int:
 
     recorder = Recorder(out.with_suffix(".mp4")) if args.record else None
     src.recorder = recorder
-    protocol = Protocol(DEFAULT_PROTOCOL) if args.protocol else None
+    protocol = Protocol(PROTOCOLS[args.protocol]) if args.protocol else None
     windows: dict[str, Window] = {}
     marks: dict = {}
 
