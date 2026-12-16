@@ -20,6 +20,7 @@ Seat ids are anonymous; names go in a separate seat_id,name CSV for consenting s
 from __future__ import annotations
 
 import argparse
+import bisect
 import math
 import re
 import sys
@@ -27,6 +28,7 @@ from pathlib import Path
 
 import cv2
 
+from ..recording import SessionRecord, protocol_json_path
 from .seats import Seat, SeatMap
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -91,12 +93,32 @@ def seats_from_points(points: list[tuple[float, float]], table: str = "A") -> li
 
 # ---------- UI ----------
 
+def sidecar_frame_index(video: Path, frame_at: float) -> int | None:
+    """First frame captured at or after `frame_at` real seconds, from `<video>.protocol.json`.
+
+    None when the video has no sidecar (then seek by the container's own timing).
+    """
+    path = protocol_json_path(video)
+    if not path.exists():
+        return None
+    times = SessionRecord.load(path).frame_times
+    if not times:
+        return None
+    return min(bisect.bisect_left(times, frame_at), len(times) - 1)
+
+
 def read_reference(path: Path, frame_at: float):
     if path.suffix.lower() in IMAGE_EXTS:
         frame = cv2.imread(str(path))
     else:
         cap = cv2.VideoCapture(str(path))
-        cap.set(cv2.CAP_PROP_POS_MSEC, frame_at * 1000)
+        index = sidecar_frame_index(path, frame_at)
+        if index is None:
+            cap.set(cv2.CAP_PROP_POS_MSEC, frame_at * 1000)
+        else:  # recorded with a sidecar: the header fps can be wrong, the frame times are not
+            for _ in range(index):
+                if not cap.grab():
+                    break
         ok, frame = cap.read()
         cap.release()
         frame = frame if ok else None

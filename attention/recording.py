@@ -44,6 +44,19 @@ def measured_fps(times: Sequence[float], default: float = 30.0) -> float:
     return min(max(fps, 1.0), 120.0)
 
 
+def startup_fps(times: Sequence[float], skip: float = 2.0, default: float = 30.0) -> float:
+    """Frame rate from the first seconds of a capture, ignoring the first `skip` seconds.
+
+    Network cameras (RTSP) deliver a burst of buffered frames when the stream opens, so the
+    rate over the first frames is far too high; measuring only after `skip` seconds avoids
+    most of it. Falls back to all frames when fewer than 2 remain after the skip.
+    """
+    if not times:
+        return default
+    later = [t for t in times if t - times[0] >= skip]
+    return measured_fps(later if len(later) >= 2 else times, default)
+
+
 @dataclass
 class SessionRecord:
     video: str  # video file name (same folder as the JSON)
