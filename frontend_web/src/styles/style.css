@@ -1111,19 +1111,7 @@ html, body {
   background: #b02a47;
 }
 
-/* バックエンド連携: グループの基準 Tier バッジと groups.json ダウンロード */
-.tier-badge {
-  display: inline-block;
-  margin-left: 6px;
-  background: #eceaff;
-  color: #6758e8;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  vertical-align: middle;
-}
-
+/* バックエンド連携: groups.json ダウンロード */
 .history-export {
   display: flex;
   justify-content: flex-end;
@@ -1140,4 +1128,186 @@ a.secondary-btn {
   opacity: 0.6;
   cursor: not-allowed;
   transform: none;
+}
+
+/* ---------------------------------------------------------------- 操作の見た目の統一 */
+
+/* 入力欄: フォーカス時は紫の枠と薄い影（グループ人数の欄と同じ系統） */
+.form-control,
+.search-input {
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.form-control:focus,
+.search-input:focus {
+  outline: none;
+  border-color: #6872ff;
+  box-shadow: 0 0 0 4px rgba(104, 114, 255, 0.18);
+}
+
+/* 入力エラーの欄は赤枠 */
+.form-control[aria-invalid="true"] {
+  border-color: #d64545;
+}
+
+.form-control[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 4px rgba(214, 69, 69, 0.16);
+}
+
+.form-control:disabled {
+  background: #f3f4fa;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+/* ボタン類: キーボードで選んだときだけ枠を出す */
+.primary-pill-btn:focus-visible,
+.secondary-btn:focus-visible,
+.danger-pill-btn:focus-visible,
+.nav-item:focus-visible,
+.logout-btn:focus-visible,
+.filter-pill:focus-visible,
+.mode-tab:focus-visible,
+.scale-btn:focus-visible,
+.btn-edit:focus-visible,
+.btn-delete:focus-visible,
+.icon-close-btn:focus-visible,
+.auth-link:focus-visible {
+  outline: 3px solid #6269f5;
+  outline-offset: 2px;
+}
+
+.danger-pill-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* エラーのトーストは赤系で長めに表示する（store.js の showToast(…, { error: true })） */
+.toast.error {
+  background: #b3263e;
+}
+
+/* 読み込み中の表示 */
+.loading-note {
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+  padding: 24px 12px;
+}
+
+.stat-value.stat-loading {
+  color: #b9bfdc;
+}
+
+/* フォームの格子の中では最小幅を外す（「生徒を追加」でスコア欄が枠からはみ出していた） */
+.form-grid-2 .form-field,
+.score-inputs-grid .form-field {
+  min-width: 0;
+}
+
+.form-grid-2 .form-control,
+.score-inputs-grid .form-control {
+  width: 100%;
+}
+
+/* ダイアログ内のフォームは項目の間をあける */
+.modal-body > form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 確認文は \n の位置で改行する */
+.confirm-message {
+  white-space: pre-line;
+}
+
+@media (max-width: 480px) {
+  .form-grid-2,
+  .score-inputs-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------- 狭い画面の崩れ対策 */
+
+/* ボタンの文字は途中で折り返さない（「前の質/問」「履歴で見/る」のような改行を防ぐ） */
+.primary-pill-btn,
+.secondary-btn,
+.danger-pill-btn,
+.mode-tab {
+  white-space: nowrap;
+}
+
+/* 診断結果: レーダー図が縮まずに横へはみ出していた */
+.diag-result-layout > * {
+  min-width: 0;
+}
+
+.radar-box svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* 生徒一覧: 狭い画面では表を横にスクロールさせ、列を潰さない */
+.table-scroll-box {
+  overflow-x: auto;
+}
+
+@media (max-width: 480px) {
+  .sidebar {
+    width: 58px;
+    padding: 18px 6px;
+  }
+  .nav-item {
+    padding: 11px;
+  }
+  .main-area {
+    padding: 16px 12px 32px;
+  }
+  .hero-title {
+    font-size: 28px;
+  }
+  .hero-subtitle {
+    font-size: 14px;
+  }
+  .page-title {
+    font-size: 24px;
+  }
+  .diag-card {
+    padding: 22px 16px;
+  }
+  .primary-pill-btn {
+    font-size: 16px;
+    padding: 14px 28px;
+  }
+  .result-panel-header,
+  .result-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .mode-tabs {
+    flex-wrap: wrap;
+  }
+  .mode-tab {
+    flex: 1 1 auto;
+  }
+  .score-bar-row {
+    grid-template-columns: 78px 1fr 34px;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .student-table {
+    min-width: 460px;
+  }
+  .student-table th,
+  .student-table td {
+    padding: 12px 14px;
+  }
+  .question-nav {
+    gap: 8px;
+  }
+  .question-nav .secondary-btn {
+    padding: 10px 14px;
+  }
 }

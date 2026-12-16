@@ -41,6 +41,8 @@ export async function request(method, path, body) {
   }
 
   if (!res.ok) {
+    // 開発中、バックエンドが止まっているとViteの転送が本文なしの500/502/503/504を返す
+    if (res.status >= 500 && !detailMessage(data)) throw Object.assign(new Error(NETWORK_ERROR_MESSAGE), { status: res.status });
     if (res.status === 401 && !path.startsWith("/auth/")) unauthorizedHandler?.();
     const err = new Error(detailMessage(data) ?? `サーバエラーが発生しました（${res.status}）`);
     err.status = res.status;

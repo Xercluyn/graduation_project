@@ -74,7 +74,7 @@ describe("HomePage", () => {
     expect(panel.exists()).toBe(true);
     expect(panel.findAll(".group-box")).toHaveLength(4);
     expect(panel.text()).toContain("対象 16名 ｜ 4人制（全4班）");
-    expect(panel.find(".tier-badge").text()).toBe("基準 Tier 1");
+    expect(panel.find(".tier-badge").exists()).toBe(false);
 
     await panel.find("button.secondary-btn").trigger("click");
     expect(ui.page).toBe("history");

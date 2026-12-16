@@ -40,7 +40,8 @@ npm run build    # dist/ への本番ビルド
 | `src/lib/tipi.js` | TIPI-Jの項目、尺度、特性 (ラベル + 色)、採点 |
 | `src/lib/grouping.js` | グループサイズの解析とグループごとの特性の平均 (グループ分け自体はサーバで実行する) |
 | `src/pages/*.vue` | 1ページにつき1コンポーネント (`AuthPage.vue` はログインと新規登録を `mode` で切り替える。`#login`、`#signup`) |
-| `src/components/*.vue` | サイドバー、ロゴ (`BrandLogo.vue`)、トースト、モーダル、確認ダイアログ、グループのグリッド、レーダーチャート、生徒フォーム |
+| `src/components/*.vue` | サイドバー、ロゴ (`BrandLogo.vue`)、パスワード欄 (`PasswordInput.vue`、目のボタンと Caps Lock の表示)、トースト (`showToast(…, { error: true })` は赤で長め)、モーダル (`BaseModal.vue`、`<Teleport to="body">` で表示)、確認ダイアログ、グループのグリッド、レーダーチャート、生徒フォーム |
+| `tests/setup.js` | テストでは Teleport をその場に描画する (ダイアログを `wrapper.find()` で探せるように) |
 | `src/styles/style.css` | 全体のデザイン (クラス名は最初の版から変更していない) |
 | `tests/fixtures/` | テスト用のデモデータ (`sampleData.js`) と、APIのメモリ上の偽物 (`fakeApi.js`) |
 | `legacy/` | 元のプレーンなHTML/JS版 (参照用)。この版が承認されれば削除してよい |

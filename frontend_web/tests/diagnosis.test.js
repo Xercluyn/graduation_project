@@ -103,4 +103,61 @@ describe("DiagnosisPage", () => {
     expect(added).toMatchObject({ name: "テスト 太郎", registered: true, scores: scoreAnswers(ANSWERS) });
     expect(wrapper.find("#diagNewStudentName").element.value).toBe("");
   });
+
+  it("asks before overwriting a student who already has scores, and cancel keeps the old scores", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+
+    const target = state.students.find((s) => s.registered);
+    const before = { ...target.scores };
+    await wrapper.find("#targetStudentSelect").setValue(target.id);
+    const saveBtn = () => wrapper.findAll("button").find((b) => b.text() === "管理画面に反映する");
+    await saveBtn().trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find("[role='dialog']").text()).toContain("上書きしますか");
+    expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
+
+    await wrapper.findAll("[role='dialog'] button").find((b) => b.text() === "キャンセル").trigger("click");
+    expect(wrapper.find("[role='dialog']").exists()).toBe(false);
+    expect(state.students.find((s) => s.id === target.id).scores).toEqual(before);
+
+    await saveBtn().trigger("click");
+    await wrapper.findAll("[role='dialog'] button").find((b) => b.text() === "上書きする").trigger("click");
+    await flushPromises();
+    expect(state.students.find((s) => s.id === target.id).scores).toEqual(scoreAnswers(ANSWERS));
+  });
+
+  it("after saving, the button reads 反映済み and is disabled until another student is chosen", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+
+    const [first, second] = state.students.filter((s) => !s.registered);
+    await wrapper.find("#targetStudentSelect").setValue(first.id);
+    await wrapper.findAll("button").find((b) => b.text() === "管理画面に反映する").trigger("click");
+    await flushPromises();
+
+    const done = wrapper.findAll("button").find((b) => b.text() === "反映済み ✓");
+    expect(done.attributes("disabled")).toBeDefined();
+
+    await wrapper.find("#targetStudentSelect").setValue(second.id);
+    const again = wrapper.findAll("button").find((b) => b.text() === "管理画面に反映する");
+    expect(again.attributes("disabled")).toBeUndefined();
+  });
+
+  it("after adding a new student, the button reads 登録済み until a new name is typed", async () => {
+    const wrapper = mount(DiagnosisPage);
+    await startDiagnosis(wrapper);
+    for (const a of ANSWERS) await clickAnswer(wrapper, a);
+    await wrapper.findAll(".mode-tab")[1].trigger("click");
+    await wrapper.find("#diagNewStudentName").setValue("テスト 花子");
+    await wrapper.findAll("button").find((b) => b.text() === "生徒を追加して登録").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.findAll("button").find((b) => b.text() === "登録済み ✓").attributes("disabled")).toBeDefined();
+    await wrapper.find("#diagNewStudentName").setValue("テスト 次郎");
+    expect(wrapper.findAll("button").find((b) => b.text() === "生徒を追加して登録").attributes("disabled")).toBeUndefined();
+  });
 });

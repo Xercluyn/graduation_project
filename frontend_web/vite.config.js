@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    setupFiles: ["./tests/setup.js"],
     // Node.js 25 以降は組み込みの localStorage が jsdom のものを上書きするため、テストでは無効化する
     poolOptions: {
       forks: { execArgv: ["--no-experimental-webstorage"] },

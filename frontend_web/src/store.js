@@ -25,7 +25,7 @@ function pageFromHash() {
 /** UI-only state (not saved). The page is mirrored in the URL hash (#students …) for back/reload. */
 export const ui = reactive({
   page: pageFromHash(),
-  toast: { message: "", visible: false },
+  toast: { message: "", visible: false, error: false },
   latestGroupingId: null,
   /** true while the initial GET /api/state is in flight */
   loading: false,
@@ -40,12 +40,18 @@ function guardPage(page) {
   return ui.authChecked && !ui.user && !AUTH_PAGES.includes(page) ? "login" : page;
 }
 
+export const TOAST_MS = 2400;
+/** エラーは読み逃さないように長めに出す */
+export const ERROR_TOAST_MS = 5000;
+
 let toastTimer = null;
-export function showToast(message) {
+/** 画面右下に短いメッセージを出す。`{ error: true }` なら赤系で長めに出す。 */
+export function showToast(message, { error = false } = {}) {
   ui.toast.message = message;
+  ui.toast.error = error;
   ui.toast.visible = true;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (ui.toast.visible = false), 2400);
+  toastTimer = setTimeout(() => (ui.toast.visible = false), error ? ERROR_TOAST_MS : TOAST_MS);
 }
 
 export function navigate(page) {
@@ -55,11 +61,19 @@ export function navigate(page) {
   if (globalThis.location && globalThis.location.hash !== `#${page}`) globalThis.location.hash = page;
 }
 
-globalThis.addEventListener?.("hashchange", () => {
+function onHashChange() {
   const page = pageFromHash();
   if (guardPage(page) !== page) navigate("login");
   else ui.page = page;
-});
+}
+globalThis.addEventListener?.("hashchange", onHashChange);
+
+// 開発中: このファイル (と api.js) を書き換えたら、画面を部分的に差し替えずに全体を読み込み直す。
+// 部分的な差し替えだと古い ui と新しい ui が同時に残り、ログイン後にログイン画面へ戻されることがある。
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => globalThis.removeEventListener?.("hashchange", onHashChange));
+  import.meta.hot.accept(() => globalThis.location.reload());
+}
 
 /** Load everything (GET /api/state) and replace the local state. Throws on failure. */
 export async function loadFromServer() {
@@ -67,7 +81,7 @@ export async function loadFromServer() {
   try {
     const data = await request("GET", "/state");
     state.groupSize = parseGroupSize(data?.groupSize) ?? 5;
-    state.students = Array.isArray(data?.students) ? data.students : [];
+    state.students = sortStudents(Array.isArray(data?.students) ? data.students : []);
     state.history = Array.isArray(data?.history) ? data.history : [];
   } finally {
     ui.loading = false;
@@ -79,6 +93,11 @@ const studentPath = (id) => `/students/${encodeURIComponent(id)}`;
 // ---------------------------------------------------------------- students
 
 export const STUDENT_ID_PATTERN = /^\d{6}$/;
+
+/** 生徒を学籍番号の小さい順に並べ替える（その場で並べ替えて同じ配列を返す）。 */
+export function sortStudents(students) {
+  return students.sort((a, b) => String(a.id).localeCompare(String(b.id), "ja", { numeric: true }));
+}
 
 export function registeredStudents() {
   return state.students.filter((s) => s.registered && s.scores);
@@ -115,9 +134,11 @@ export async function saveStudent({ originalId = null, id, name, registered, sco
       const idx = state.students.findIndex((s) => s.id === originalId);
       if (idx === -1) state.students.push(saved);
       else state.students[idx] = saved;
+      sortStudents(state.students); // 学籍番号を変えたときも順番を保つ
     } else {
       const saved = await request("POST", "/students", body);
       state.students.push(saved);
+      sortStudents(state.students); // 追加順ではなく学籍番号順に並べる
     }
   } catch (e) {
     return e.message;
@@ -163,7 +184,7 @@ async function startSession(user) {
   try {
     await loadFromServer();
   } catch {
-    showToast("データを読み込めませんでした");
+    showToast("データを読み込めませんでした", { error: true });
   }
 }
 
@@ -220,7 +241,7 @@ setUnauthorizedHandler(() => {
   if (!ui.user) return;
   clearSession();
   navigate("login");
-  showToast("ログインの有効期限が切れました。もう一度ログインしてください");
+  showToast("ログインの有効期限が切れました。もう一度ログインしてください", { error: true });
 });
 
 /** Attach diagnosis scores to an existing student. Resolves to an error message or null. */
@@ -256,7 +277,7 @@ export function setGroupSize(raw) {
     try {
       await request("PUT", "/settings/group-size", { groupSize: size });
     } catch (e) {
-      showToast(e.message);
+      showToast(e.message, { error: true });
     }
   }, GROUP_SIZE_SAVE_DELAY);
   return size;

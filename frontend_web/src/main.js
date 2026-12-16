@@ -9,7 +9,7 @@ async function start() {
   try {
     user = await checkSession();
   } catch {
-    showToast("サーバに接続できません。バックエンドを起動してください");
+    showToast("サーバに接続できません。バックエンドを起動してください", { error: true });
   }
 
   if (!user) {
@@ -17,7 +17,7 @@ async function start() {
     return;
   }
   if (AUTH_PAGES.includes(ui.page)) navigate("home");
-  loadFromServer().catch(() => showToast("データを読み込めませんでした"));
+  loadFromServer().catch(() => showToast("データを読み込めませんでした", { error: true }));
 }
 
 start().finally(() => createApp(App).mount("#app"));

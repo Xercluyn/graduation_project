@@ -19,10 +19,7 @@ defineProps({
   <div class="groups-grid">
     <div v-for="g in groups" :key="g.name" class="group-box">
       <div class="group-box-head">
-        <span class="group-name">
-          {{ g.name }}
-          <span v-if="typeof g.tier === 'number'" class="tier-badge">基準 Tier {{ g.tier }}</span>
-        </span>
+        <span class="group-name">{{ g.name }}</span>
         <span>{{ g.members.length }}人</span>
       </div>
       <div v-if="showAverages" class="group-averages">
