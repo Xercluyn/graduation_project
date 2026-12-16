@@ -196,3 +196,125 @@ describe("session", () => {
     expect(wrapper.find("#authEmail").element.value).toBe("");
   });
 });
+
+describe("password field", () => {
+  it("the eye button shows and hides the password (each field on its own)", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "signup" } });
+    const password = () => wrapper.find("#authPassword");
+    const confirm = () => wrapper.find("#authConfirm");
+    const [eye] = wrapper.findAll(".password-toggle");
+    expect(password().attributes("type")).toBe("password");
+    expect(eye.attributes("aria-label")).toBe("パスワードを表示");
+
+    await eye.trigger("click");
+    expect(password().attributes("type")).toBe("text");
+    expect(eye.attributes("aria-pressed")).toBe("true");
+    expect(eye.attributes("aria-label")).toBe("パスワードを隠す");
+    expect(confirm().attributes("type")).toBe("password");
+
+    await password().setValue("password1");
+    await eye.trigger("click");
+    expect(password().attributes("type")).toBe("password");
+    expect(password().element.value).toBe("password1");
+  });
+
+  it("the eye button does not submit the form", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "login" } });
+    await wrapper.find(".password-toggle").trigger("click");
+    await flushPromises();
+    expect(api.calls).toHaveLength(0);
+  });
+});
+
+describe("server down", () => {
+  it("an empty 500 from the dev proxy reads as サーバに接続できません", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, text: async () => "" })));
+    wrapper = mount(AuthPage, { props: { mode: "signup" } });
+    navigate("signup");
+    await fill(VALID_SIGNUP);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find(".auth-error").text()).toBe("サーバに接続できません");
+  });
+});
+
+describe("field errors", () => {
+  it("marks the field with the problem, moves the cursor there, and clears the mark when edited", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "signup" }, attachTo: document.body });
+    await fill({ authName: "山田 花子", authEmail: "not-an-email", authPassword: "password1", authConfirm: "password1" });
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+
+    const email = wrapper.find("#authEmail");
+    expect(email.attributes("aria-invalid")).toBe("true");
+    expect(wrapper.find("#authName").attributes("aria-invalid")).toBeUndefined();
+    expect(document.activeElement).toBe(email.element);
+
+    await email.setValue("teacher@example.com");
+    expect(email.attributes("aria-invalid")).toBeUndefined();
+  });
+
+  it("a duplicate email from the server marks the email field", async () => {
+    api.teachers.push({ id: 1, name: "先生", email: "teacher@example.com" });
+    wrapper = mount(AuthPage, { props: { mode: "signup" }, attachTo: document.body });
+    await fill(VALID_SIGNUP);
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find("#authEmail").attributes("aria-invalid")).toBe("true");
+  });
+
+  it("a mismatched confirmation is reported only on submit, on the confirmation field", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "signup" }, attachTo: document.body });
+    await fill({ authName: "山田 花子", authEmail: "teacher@example.com", authPassword: "password1", authConfirm: "passw" });
+    expect(wrapper.find(".auth-error").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("一致して");
+
+    await wrapper.find("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find(".auth-error").text()).toBe("確認用のパスワードが一致しません");
+    expect(wrapper.find("#authConfirm").attributes("aria-invalid")).toBe("true");
+  });
+
+  it("the inputs are disabled while sending", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "signup" } });
+    await fill(VALID_SIGNUP);
+    await wrapper.find("form").trigger("submit");
+    expect(wrapper.find("#authEmail").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("#authPassword").attributes("disabled")).toBeDefined();
+    await flushPromises();
+  });
+
+  it("warns when Caps Lock is on", async () => {
+    wrapper = mount(AuthPage, { props: { mode: "login" } });
+    const input = wrapper.find("#authPassword");
+    const event = new KeyboardEvent("keydown", { key: "A" });
+    Object.defineProperty(event, "getModifierState", { value: (k) => k === "CapsLock" });
+    input.element.dispatchEvent(event);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".caps-hint").text()).toBe("Caps Lock がオンです");
+    await input.trigger("blur");
+    expect(wrapper.find(".caps-hint").exists()).toBe(false);
+  });
+});
+
+describe("toast", () => {
+  it("error toasts stay longer and are marked as errors", async () => {
+    vi.useFakeTimers();
+    try {
+      const { showToast, TOAST_MS } = await import("../src/store.js");
+      showToast("保存しました");
+      expect(ui.toast.error).toBe(false);
+      vi.advanceTimersByTime(TOAST_MS + 1);
+      expect(ui.toast.visible).toBe(false);
+
+      showToast("サーバに接続できません", { error: true });
+      vi.advanceTimersByTime(TOAST_MS + 1);
+      expect(ui.toast.visible).toBe(true);
+      expect(ui.toast.error).toBe(true);
+      vi.advanceTimersByTime(5000);
+      expect(ui.toast.visible).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { TRAITS, TIPI_QUESTIONS, SCALE_LABELS, SCORE_MAX, scoreAnswers } from "../lib/tipi.js";
 import { state, saveStudent, setStudentScores, nextStudentId, showToast } from "../store.js";
 import RadarChart from "../components/RadarChart.vue";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
 
 const TRAIT_DESCRIPTIONS = {
   E: "社交的・エネルギッシュ",
@@ -56,6 +57,8 @@ function finish() {
   }
   newId.value = nextStudentId();
   newName.value = "";
+  savedTo.value = "";
+  savedNew.value = false;
   view.value = "result";
 }
 
@@ -67,21 +70,50 @@ const targetId = ref(state.students[0]?.id ?? "");
 const newId = ref("");
 const newName = ref("");
 const saving = ref(false);
+/** この診断結果を反映した生徒の学籍番号（同じ結果の二重登録を防ぐ）。生徒を選び直すと空に戻る */
+const savedTo = ref("");
+const selectedStudent = computed(() => state.students.find((s) => s.id === targetId.value) ?? null);
+const alreadySaved = computed(() => !!savedTo.value && savedTo.value === targetId.value);
+watch(targetId, () => {
+  if (targetId.value !== savedTo.value) savedTo.value = "";
+});
 
-async function saveToExisting() {
-  const student = state.students.find((s) => s.id === targetId.value);
+/** 新規生徒として追加した直後は true（名前・学籍番号を入れ直すまで、同じ結果を続けて登録しない） */
+const savedNew = ref(false);
+watch([newId, newName], () => {
+  if (newName.value) savedNew.value = false;
+});
+
+/** 登録済み（スコアあり）の生徒に反映するときは、上書きしてよいか確認する */
+const confirmOverwrite = ref(false);
+
+function requestSaveToExisting() {
+  const student = selectedStudent.value;
   if (!student) {
-    showToast("対象の生徒を選択してください");
+    showToast("対象の生徒を選択してください", { error: true });
     return;
   }
+  if (student.registered) confirmOverwrite.value = true;
+  else saveToExisting();
+}
+
+async function saveToExisting() {
+  const student = selectedStudent.value;
+  if (!student || saving.value) return;
   saving.value = true;
   const error = await setStudentScores(student.id, scores.value);
   saving.value = false;
+  confirmOverwrite.value = false;
   if (error) {
-    showToast(error);
+    showToast(error, { error: true });
     return;
   }
+  savedTo.value = student.id;
   showToast(`${student.name}（${student.id}）のTIPI-J結果を管理画面に反映しました`);
+}
+
+function cancelOverwrite() {
+  if (!saving.value) confirmOverwrite.value = false;
 }
 
 async function saveAsNew() {
@@ -91,12 +123,13 @@ async function saveAsNew() {
   const error = await saveStudent({ originalId: null, id, name, registered: true, scores: scores.value });
   saving.value = false;
   if (error) {
-    showToast(error);
+    showToast(error, { error: true });
     return;
   }
   showToast(`${name}（${id}）を追加し、診断結果を登録しました`);
   newName.value = "";
   newId.value = nextStudentId();
+  savedNew.value = true;
 }
 </script>
 
@@ -233,7 +266,14 @@ async function saveAsNew() {
               </option>
             </select>
           </div>
-          <button type="button" class="primary-pill-btn sm" :disabled="saving" @click="saveToExisting">管理画面に反映する</button>
+          <button
+            type="button"
+            class="primary-pill-btn sm"
+            :disabled="saving || alreadySaved || !selectedStudent"
+            @click="requestSaveToExisting"
+          >
+            {{ alreadySaved ? "反映済み ✓" : saving ? "反映中…" : "管理画面に反映する" }}
+          </button>
         </div>
 
         <div v-else class="form-row">
@@ -245,9 +285,21 @@ async function saveAsNew() {
             <label for="diagNewStudentName">名前</label>
             <input id="diagNewStudentName" v-model="newName" type="text" class="form-control" placeholder="例：山田 花子" />
           </div>
-          <button type="button" class="primary-pill-btn sm" :disabled="saving" @click="saveAsNew">生徒を追加して登録</button>
+          <button type="button" class="primary-pill-btn sm" :disabled="saving || savedNew" @click="saveAsNew">
+            {{ savedNew ? "登録済み ✓" : saving ? "登録中…" : "生徒を追加して登録" }}
+          </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        :open="confirmOverwrite"
+        title="診断結果の上書き"
+        :message="selectedStudent ? `${selectedStudent.id} ${selectedStudent.name} はすでにTIPI-Jスコアが登録されています。\n今回の結果で上書きしますか？` : ''"
+        :confirm-label="saving ? '上書き中…' : '上書きする'"
+        :busy="saving"
+        @confirm="saveToExisting"
+        @cancel="cancelOverwrite"
+      />
     </div>
   </section>
 </template>

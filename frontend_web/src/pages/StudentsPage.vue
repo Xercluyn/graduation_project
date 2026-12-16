@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import StudentFormModal from "../components/StudentFormModal.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
-import { state, deleteStudent, showToast } from "../store.js";
+import { state, ui, deleteStudent, showToast } from "../store.js";
 
 const filter = ref("all");
 const search = ref("");
@@ -43,15 +43,22 @@ function openEdit(student) {
 
 // Delete confirmation
 const deleting = ref(null);
+const deleteBusy = ref(false);
 const deleteMessage = computed(() =>
   deleting.value ? `${deleting.value.id} ${deleting.value.name} を削除しますか？` : "",
 );
 async function confirmDelete() {
   const target = deleting.value;
-  deleting.value = null;
-  if (!target) return;
+  if (!target || deleteBusy.value) return;
+  deleteBusy.value = true;
   const error = await deleteStudent(target.id);
-  showToast(error ?? "生徒を削除しました");
+  deleteBusy.value = false;
+  deleting.value = null;
+  if (error) showToast(error, { error: true });
+  else showToast(`${target.name} を削除しました`);
+}
+function cancelDelete() {
+  if (!deleteBusy.value) deleting.value = null;
 }
 </script>
 
@@ -60,7 +67,7 @@ async function confirmDelete() {
     <div class="page-head-row">
       <div>
         <h1 class="page-title">生徒管理</h1>
-        <p class="page-subtitle">学籍番号 251001〜251040 の登録状況・TIPI-Jスコアを管理します</p>
+        <p class="page-subtitle">生徒の登録状況とTIPI-Jスコアを管理します</p>
       </div>
       <button type="button" class="primary-pill-btn sm" @click="openAdd">
         <span>＋</span>
@@ -121,8 +128,11 @@ async function confirmDelete() {
                 </div>
               </td>
             </tr>
-            <tr v-if="filtered.length === 0" class="empty-row">
-              <td colspan="4">該当する生徒がいません</td>
+            <tr v-if="ui.loading" class="empty-row">
+              <td colspan="4">読み込み中…</td>
+            </tr>
+            <tr v-else-if="filtered.length === 0" class="empty-row">
+              <td colspan="4">{{ state.students.length ? "該当する生徒がいません" : "まだ生徒が登録されていません。「生徒を追加」から登録してください" }}</td>
             </tr>
           </tbody>
         </table>
@@ -135,10 +145,11 @@ async function confirmDelete() {
       :open="!!deleting"
       title="生徒の削除"
       :message="deleteMessage"
-      confirm-label="削除する"
+      :confirm-label="deleteBusy ? '削除中…' : '削除する'"
       danger
+      :busy="deleteBusy"
       @confirm="confirmDelete"
-      @cancel="deleting = null"
+      @cancel="cancelDelete"
     />
   </section>
 </template>

@@ -45,6 +45,8 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
+  <!-- body の直下に出す: ページの重なり順 (.page の z-index) の中だと、サイドバーの下に隠れてしまうため -->
+  <Teleport to="body">
   <div v-if="open" class="modal-backdrop" @click.self="emit('close')">
     <div
       ref="card"
@@ -67,4 +69,5 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
       </div>
     </div>
   </div>
+  </Teleport>
 </template>

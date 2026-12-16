@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useId, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import {
   state,
   ui,
@@ -47,6 +47,7 @@ function onSizeBlur() {
 }
 
 const busy = ref(false);
+const resultPanel = ref(null);
 
 const latest = computed(() => (ui.latestGroupingId ? findHistory(ui.latestGroupingId) : null));
 
@@ -56,11 +57,14 @@ async function startGrouping() {
   const { error } = await createGrouping(sizeText.value);
   busy.value = false;
   if (error) {
-    showToast(error);
+    showToast(error, { error: true });
     if (parsedSize.value === null) sizeInput.value?.focus();
     return;
   }
   showToast("バランスの良いグループを作成し、履歴に保存しました");
+  // 結果はボタンの下に出るので、そこまで動かして気づけるようにする
+  await nextTick();
+  resultPanel.value?.scrollIntoView?.({ behavior: "smooth", block: "start" });
 }
 </script>
 
@@ -74,10 +78,16 @@ async function startGrouping() {
     <div class="home-cards">
       <div class="stat-card">
         <div class="stat-label">登録人数</div>
-        <div class="stat-value">
-          <span>{{ registeredCount }}</span><span class="stat-unit">人</span>
-        </div>
-        <div class="stat-sub">全{{ totalCount }}名中（未登録{{ totalCount - registeredCount }}名）</div>
+        <template v-if="ui.loading">
+          <div class="stat-value stat-loading" aria-busy="true">…</div>
+          <div class="stat-sub">読み込み中…</div>
+        </template>
+        <template v-else>
+          <div class="stat-value">
+            <span>{{ registeredCount }}</span><span class="stat-unit">人</span>
+          </div>
+          <div class="stat-sub">全{{ totalCount }}名中（未登録{{ totalCount - registeredCount }}名）</div>
+        </template>
       </div>
 
       <div class="stat-card">
@@ -104,14 +114,14 @@ async function startGrouping() {
     </div>
 
     <div class="cta-wrap">
-      <button type="button" class="primary-pill-btn" :disabled="busy" @click="startGrouping">
-        <span>▶</span>
-        <span>グループ分けを開始</span>
+      <button type="button" class="primary-pill-btn" :disabled="busy || ui.loading" @click="startGrouping">
+        <span aria-hidden="true">▶</span>
+        <span>{{ busy ? "作成中…" : "グループ分けを開始" }}</span>
       </button>
     </div>
 
     <!-- 最新のグループ分け結果 -->
-    <div v-if="latest" class="result-panel">
+    <div v-if="latest" ref="resultPanel" class="result-panel">
       <div class="result-panel-header">
         <div>
           <h2 class="section-title">最新のグループ分け結果</h2>

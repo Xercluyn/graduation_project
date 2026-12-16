@@ -1,6 +1,6 @@
 <script setup>
-import { computed } from "vue";
-import { ui, AUTH_PAGES } from "./store.js";
+import { computed, watchEffect } from "vue";
+import { ui, navigate, AUTH_PAGES } from "./store.js";
 import AppSidebar from "./components/AppSidebar.vue";
 import AppToast from "./components/AppToast.vue";
 import HomePage from "./pages/HomePage.vue";
@@ -18,6 +18,11 @@ const PAGES = {
 
 /** ログイン / 新規登録はサイドバーなしの全画面で表示する */
 const isAuthPage = computed(() => AUTH_PAGES.includes(ui.page));
+
+// ログイン済みでログイン / 新規登録画面にいる必要はないので、ホームへ移す
+watchEffect(() => {
+  if (ui.user && isAuthPage.value) navigate("home");
+});
 </script>
 
 <template>

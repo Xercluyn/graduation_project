@@ -1,7 +1,8 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { login, navigate, showToast, signup } from "../store.js";
 import BrandLogo from "../components/BrandLogo.vue";
+import PasswordInput from "../components/PasswordInput.vue";
 
 /**
  * ログイン / 新規登録の画面（1つの部品で mode により切り替え）。
@@ -19,49 +20,87 @@ const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** サーバから返るエラー文と、その原因の入力欄 (id 名の後半) の対応 */
+const FIELD_FOR_SERVER_MESSAGE = {
+  氏名を入力してください: "Name",
+  メールアドレスを正しく入力してください: "Email",
+  そのメールアドレスはすでに登録されています: "Email",
+  パスワードを入力してください: "Password",
+  パスワードは8文字以上にしてください: "Password",
+  パスワードは128文字以内にしてください: "Password",
+  メールアドレスまたはパスワードが正しくありません: "Password",
+};
+
 const isSignup = computed(() => props.mode === "signup");
 const form = reactive({ name: "", email: "", password: "", confirm: "" });
 const error = ref("");
+/** エラーの原因の入力欄: "Name" | "Email" | "Password" | "Confirm" | "" */
+const errorField = ref("");
 const saving = ref(false);
+
+function setError(message, field = "") {
+  error.value = message;
+  errorField.value = message ? field : "";
+}
 
 // 画面を切り替えたら入力とエラーを消す
 watch(
   () => props.mode,
   () => {
     Object.assign(form, { name: "", email: "", password: "", confirm: "" });
-    error.value = "";
+    setError("");
   },
 );
 
+// 原因の欄を直し始めたら、その欄の赤枠を消す（文は送信し直すまで残す）
+watch(
+  () => [form.name, form.email, form.password, form.confirm],
+  () => {
+    errorField.value = "";
+  },
+);
+
+/** [エラー文, 原因の欄] 。問題なければ ["", ""] */
 function validate() {
-  if (isSignup.value && !form.name.trim()) return "氏名を入力してください";
-  if (!EMAIL_RE.test(form.email.trim())) return "メールアドレスを正しく入力してください";
-  if (!form.password) return "パスワードを入力してください";
+  if (isSignup.value && !form.name.trim()) return ["氏名を入力してください", "Name"];
+  if (!EMAIL_RE.test(form.email.trim())) return ["メールアドレスを正しく入力してください", "Email"];
+  if (!form.password) return ["パスワードを入力してください", "Password"];
   if (isSignup.value) {
-    if (form.password.length < MIN_PASSWORD) return `パスワードは${MIN_PASSWORD}文字以上にしてください`;
-    if (form.password.length > MAX_PASSWORD) return `パスワードは${MAX_PASSWORD}文字以内にしてください`;
-    if (form.password !== form.confirm) return "確認用のパスワードが一致しません";
+    if (form.password.length < MIN_PASSWORD) return [`パスワードは${MIN_PASSWORD}文字以上にしてください`, "Password"];
+    if (form.password.length > MAX_PASSWORD) return [`パスワードは${MAX_PASSWORD}文字以内にしてください`, "Password"];
+    if (form.password !== form.confirm) return ["確認用のパスワードが一致しません", "Confirm"];
   }
-  return "";
+  return ["", ""];
+}
+
+/** エラーの原因の欄にカーソルを移す */
+async function focusErrorField() {
+  await nextTick();
+  if (errorField.value) document.getElementById(`auth${errorField.value}`)?.focus();
 }
 
 async function submit() {
   if (saving.value) return;
-  error.value = validate();
-  if (error.value) return;
+  setError(...validate());
+  if (error.value) {
+    focusErrorField();
+    return;
+  }
 
   const signingUp = isSignup.value;
   saving.value = true;
+  let message;
   try {
-    const message = signingUp
+    message = signingUp
       ? await signup({ name: form.name, email: form.email, password: form.password })
       : await login({ email: form.email, password: form.password });
-    if (message) {
-      error.value = message;
-      return;
-    }
   } finally {
     saving.value = false;
+  }
+  if (message) {
+    setError(message, FIELD_FOR_SERVER_MESSAGE[message] ?? "");
+    focusErrorField();
+    return;
   }
   form.password = form.confirm = "";
   showToast(signingUp ? "アカウントを作成しました" : "ログインしました");
@@ -82,30 +121,55 @@ async function submit() {
         {{ isSignup ? "教員用のアカウントを作成します" : "アカウントにログインしてください" }}
       </p>
 
-      <form class="auth-form" novalidate @submit.prevent="submit">
+      <form class="auth-form" novalidate :aria-busy="saving" @submit.prevent="submit">
         <div v-if="isSignup" class="form-field">
           <label for="authName">氏名</label>
-          <input id="authName" v-model="form.name" type="text" class="form-control" autocomplete="name" />
+          <input
+            id="authName"
+            v-model="form.name"
+            type="text"
+            class="form-control"
+            autocomplete="name"
+            :disabled="saving"
+            :aria-invalid="errorField === 'Name' ? 'true' : undefined"
+          />
         </div>
         <div class="form-field">
           <label for="authEmail">メールアドレス</label>
-          <input id="authEmail" v-model="form.email" type="email" class="form-control" autocomplete="email" />
+          <input
+            id="authEmail"
+            v-model="form.email"
+            type="email"
+            class="form-control"
+            autocomplete="email"
+            inputmode="email"
+            autocapitalize="off"
+            spellcheck="false"
+            :disabled="saving"
+            :aria-invalid="errorField === 'Email' ? 'true' : undefined"
+          />
         </div>
         <div class="form-field">
           <label for="authPassword">
             パスワード<span v-if="isSignup" class="auth-hint">（{{ MIN_PASSWORD }}文字以上）</span>
           </label>
-          <input
+          <PasswordInput
             id="authPassword"
             v-model="form.password"
-            type="password"
-            class="form-control"
+            :disabled="saving"
             :autocomplete="isSignup ? 'new-password' : 'current-password'"
+            :aria-invalid="errorField === 'Password' ? 'true' : undefined"
           />
         </div>
         <div v-if="isSignup" class="form-field">
           <label for="authConfirm">パスワード（確認）</label>
-          <input id="authConfirm" v-model="form.confirm" type="password" class="form-control" autocomplete="new-password" />
+          <PasswordInput
+            id="authConfirm"
+            v-model="form.confirm"
+            :disabled="saving"
+            autocomplete="new-password"
+            :aria-invalid="errorField === 'Confirm' ? 'true' : undefined"
+          />
         </div>
 
         <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
@@ -229,7 +293,9 @@ async function submit() {
 .auth-link {
   border: none;
   background: none;
-  padding: 0;
+  padding: 10px 4px; /* 押せる範囲を広げる（見た目の行の高さは変えない） */
+  margin: -10px 0;
+  border-radius: 8px;
   font: inherit;
   font-weight: 700;
   color: #5b5fd6;

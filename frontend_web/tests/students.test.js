@@ -96,6 +96,54 @@ describe("StudentsPage", () => {
     await flushPromises();
     expect(state.students.some((s) => s.id === target.id)).toBe(true);
     expect(ui.toast.message).toBe("対象の生徒が見つかりません");
+    expect(ui.toast.error).toBe(true);
+  });
+
+  it("disables both dialog buttons while the delete is in flight", async () => {
+    const target = state.students[0];
+    await wrapper.find(`button[aria-label="${target.name}を削除"]`).trigger("click");
+    await wrapper.find('[role="dialog"]').findAll("button").find((b) => b.text() === "削除する").trigger("click");
+    const buttons = wrapper.find('[role="dialog"]').findAll(".modal-footer button");
+    expect(buttons.map((b) => b.attributes("disabled"))).toEqual(["", ""]);
+    expect(buttons[1].text()).toBe("削除中…");
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  });
+
+  it("a new student is listed in student-id order, not at the end", async () => {
+    // 先頭の 251001 を消してから 251001 を追加し直すと、末尾ではなく先頭に並ぶ
+    const first = state.students[0];
+    expect(first.id).toBe("251001");
+    await wrapper.find(`button[aria-label="${first.name}を削除"]`).trigger("click");
+    await wrapper.find('[role="dialog"]').findAll("button").find((b) => b.text() === "削除する").trigger("click");
+    await flushPromises();
+
+    await wrapper.find(".page-head-row .primary-pill-btn").trigger("click");
+    await wrapper.find("#formStudentId").setValue("251001");
+    await wrapper.find("#formStudentName").setValue("順番 確認");
+    await wrapper.find('[role="dialog"] form').trigger("submit");
+    await flushPromises();
+
+    const ids = state.students.map((s) => s.id);
+    expect(ids[0]).toBe("251001");
+    expect(ids).toEqual([...ids].sort());
+    expect(wrapper.find("tbody tr td").text()).toBe("251001");
+  });
+
+  it("changing a student's id keeps the list in student-id order", async () => {
+    const target = state.students[0];
+    await wrapper.find(`button[aria-label="${target.name}を編集"]`).trigger("click");
+    await wrapper.find("#formStudentId").setValue("259999");
+    await wrapper.find('[role="dialog"] form').trigger("submit");
+    await flushPromises();
+    expect(state.students.at(-1).id).toBe("259999");
+  });
+
+  it("shows 読み込み中 instead of the empty message while loading", async () => {
+    ui.loading = true;
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find(".empty-row").text()).toBe("読み込み中…");
+    ui.loading = false;
   });
 
   it("shows the server's message inline when the id is taken on the server", async () => {
@@ -115,7 +163,8 @@ describe("StudentsPage", () => {
     await wrapper.find("form").trigger("submit");
     await flushPromises();
     expect(api.calls.at(-1)).toMatchObject({ method: "PUT", path: `/students/${target.id}`, body: { id: "259999" } });
-    expect(state.students[20]).toMatchObject({ id: "259999", name: target.name });
+    // 学籍番号順に並び直すので、位置ではなく学籍番号で探す
+    expect(state.students.find((s) => s.id === "259999")).toMatchObject({ name: target.name });
     expect(state.students.some((s) => s.id === target.id)).toBe(false);
   });
 });
