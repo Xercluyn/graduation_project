@@ -1,24 +1,26 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from "vue";
-import { login, navigate, showToast, signup } from "../store.js";
+import { login, navigate, showToast, signup, studentLogin, studentSignup } from "../store.js";
 import BrandLogo from "../components/BrandLogo.vue";
 import PasswordInput from "../components/PasswordInput.vue";
 
 /**
- * ログイン / 新規登録の画面（1つの部品で mode により切り替え）。
+ * ログイン / 新規登録の画面（1つの部品で mode により切り替え）。上の切り替えで先生用 / 生徒用を選ぶ。
+ * 先生: メールアドレス + パスワード。生徒: 学籍番号 + パスワード（先生が生徒管理に登録した学籍番号だけ登録できる）。
  * 新規登録: POST /api/auth/signup でアカウントをDBに保存する（パスワードはサーバでハッシュ化）。
  * ログイン: POST /api/auth/login でDBのアカウントと照合し、サーバがセッション (Cookie) を発行する。
  * どちらも成功するとログイン状態になり、データを読み込んでホームへ移る。
  * エラーメッセージは backend/app/schemas.py と同じ文言にすること。
  */
 const props = defineProps({
-  /** "login" | "signup" */
+  /** "login" | "signup" | "student-login" | "student-signup" */
   mode: { type: String, required: true },
 });
 
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STUDENT_ID_RE = /^\d{6}$/;
 
 /** サーバから返るエラー文と、その原因の入力欄 (id 名の後半) の対応 */
 const FIELD_FOR_SERVER_MESSAGE = {
@@ -29,12 +31,20 @@ const FIELD_FOR_SERVER_MESSAGE = {
   パスワードは8文字以上にしてください: "Password",
   パスワードは128文字以内にしてください: "Password",
   メールアドレスまたはパスワードが正しくありません: "Password",
+  学籍番号は6桁の数字で入力してください: "StudentId",
+  "この学籍番号は登録されていません。先生に確認してください": "StudentId",
+  "この学籍番号はすでに登録されています。ログインしてください": "StudentId",
+  学籍番号またはパスワードが正しくありません: "Password",
 };
 
-const isSignup = computed(() => props.mode === "signup");
-const form = reactive({ name: "", email: "", password: "", confirm: "" });
+const isStudentMode = computed(() => props.mode.startsWith("student-"));
+const isSignup = computed(() => props.mode.endsWith("signup"));
+/** 同じ役割（先生 / 生徒）のログイン画面と新規登録画面 */
+const loginPage = computed(() => (isStudentMode.value ? "student-login" : "login"));
+const signupPage = computed(() => (isStudentMode.value ? "student-signup" : "signup"));
+const form = reactive({ name: "", email: "", studentId: "", password: "", confirm: "" });
 const error = ref("");
-/** エラーの原因の入力欄: "Name" | "Email" | "Password" | "Confirm" | "" */
+/** エラーの原因の入力欄: "Name" | "Email" | "StudentId" | "Password" | "Confirm" | "" */
 const errorField = ref("");
 const saving = ref(false);
 
@@ -47,14 +57,14 @@ function setError(message, field = "") {
 watch(
   () => props.mode,
   () => {
-    Object.assign(form, { name: "", email: "", password: "", confirm: "" });
+    Object.assign(form, { name: "", email: "", studentId: "", password: "", confirm: "" });
     setError("");
   },
 );
 
 // 原因の欄を直し始めたら、その欄の赤枠を消す（文は送信し直すまで残す）
 watch(
-  () => [form.name, form.email, form.password, form.confirm],
+  () => [form.name, form.email, form.studentId, form.password, form.confirm],
   () => {
     errorField.value = "";
   },
@@ -62,8 +72,12 @@ watch(
 
 /** [エラー文, 原因の欄] 。問題なければ ["", ""] */
 function validate() {
-  if (isSignup.value && !form.name.trim()) return ["氏名を入力してください", "Name"];
-  if (!EMAIL_RE.test(form.email.trim())) return ["メールアドレスを正しく入力してください", "Email"];
+  if (isStudentMode.value) {
+    if (!STUDENT_ID_RE.test(form.studentId.trim())) return ["学籍番号は6桁の数字で入力してください", "StudentId"];
+  } else {
+    if (isSignup.value && !form.name.trim()) return ["氏名を入力してください", "Name"];
+    if (!EMAIL_RE.test(form.email.trim())) return ["メールアドレスを正しく入力してください", "Email"];
+  }
   if (!form.password) return ["パスワードを入力してください", "Password"];
   if (isSignup.value) {
     if (form.password.length < MIN_PASSWORD) return [`パスワードは${MIN_PASSWORD}文字以上にしてください`, "Password"];
@@ -88,12 +102,18 @@ async function submit() {
   }
 
   const signingUp = isSignup.value;
+  const asStudent = isStudentMode.value;
   saving.value = true;
   let message;
   try {
-    message = signingUp
-      ? await signup({ name: form.name, email: form.email, password: form.password })
-      : await login({ email: form.email, password: form.password });
+    if (asStudent) {
+      const body = { id: form.studentId, password: form.password };
+      message = signingUp ? await studentSignup(body) : await studentLogin(body);
+    } else {
+      message = signingUp
+        ? await signup({ name: form.name, email: form.email, password: form.password })
+        : await login({ email: form.email, password: form.password });
+    }
   } finally {
     saving.value = false;
   }
@@ -104,7 +124,7 @@ async function submit() {
   }
   form.password = form.confirm = "";
   showToast(signingUp ? "アカウントを作成しました" : "ログインしました");
-  navigate("home");
+  navigate(asStudent ? "diagnosis" : "home");
 }
 </script>
 
@@ -116,13 +136,55 @@ async function submit() {
         <div class="auth-brand-title">TIPI-J System</div>
       </div>
 
+      <div class="role-tabs" role="group" aria-label="ログインする人">
+        <button
+          type="button"
+          class="role-tab"
+          :class="{ active: !isStudentMode }"
+          :aria-pressed="!isStudentMode ? 'true' : 'false'"
+          :disabled="saving"
+          @click="navigate(isSignup ? 'signup' : 'login')"
+        >
+          先生
+        </button>
+        <button
+          type="button"
+          class="role-tab"
+          :class="{ active: isStudentMode }"
+          :aria-pressed="isStudentMode ? 'true' : 'false'"
+          :disabled="saving"
+          @click="navigate(isSignup ? 'student-signup' : 'student-login')"
+        >
+          生徒
+        </button>
+      </div>
+
       <h1 class="auth-title">{{ isSignup ? "新規登録" : "ログイン" }}</h1>
       <p class="auth-lead">
-        {{ isSignup ? "教員用のアカウントを作成します" : "アカウントにログインしてください" }}
+        <template v-if="isStudentMode">
+          {{ isSignup ? "学籍番号とパスワードを登録します（はじめての方）" : "学籍番号とパスワードでログインしてください" }}
+        </template>
+        <template v-else>
+          {{ isSignup ? "教員用のアカウントを作成します" : "アカウントにログインしてください" }}
+        </template>
       </p>
 
       <form class="auth-form" novalidate :aria-busy="saving" @submit.prevent="submit">
-        <div v-if="isSignup" class="form-field">
+        <div v-if="isStudentMode" class="form-field">
+          <label for="authStudentId">学籍番号<span class="auth-hint">（6桁）</span></label>
+          <input
+            id="authStudentId"
+            v-model="form.studentId"
+            type="text"
+            class="form-control"
+            inputmode="numeric"
+            autocomplete="username"
+            maxlength="6"
+            :disabled="saving"
+            :aria-invalid="errorField === 'StudentId' ? 'true' : undefined"
+          />
+        </div>
+        <div v-if="isSignup && !isStudentMode" class="form-field">
           <label for="authName">氏名</label>
           <input
             id="authName"
@@ -134,7 +196,7 @@ async function submit() {
             :aria-invalid="errorField === 'Name' ? 'true' : undefined"
           />
         </div>
-        <div class="form-field">
+        <div v-if="!isStudentMode" class="form-field">
           <label for="authEmail">メールアドレス</label>
           <input
             id="authEmail"
@@ -182,11 +244,11 @@ async function submit() {
       <p class="auth-switch">
         <template v-if="isSignup">
           すでにアカウントをお持ちの方は
-          <button type="button" class="auth-link" @click="navigate('login')">ログイン</button>
+          <button type="button" class="auth-link" @click="navigate(loginPage)">ログイン</button>
         </template>
         <template v-else>
           はじめての方は
-          <button type="button" class="auth-link" @click="navigate('signup')">新規登録</button>
+          <button type="button" class="auth-link" @click="navigate(signupPage)">新規登録</button>
         </template>
       </p>
     </div>
@@ -232,6 +294,39 @@ async function submit() {
   font-weight: 800;
   color: var(--text-navy);
   letter-spacing: 0.04em;
+}
+
+.role-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 20px;
+  background: #eef0fb;
+  border-radius: 999px;
+}
+
+.role-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 9px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.role-tab.active {
+  background: linear-gradient(90deg, #8388ff 0%, #a580ff 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(131, 136, 255, 0.28);
+}
+
+.role-tab:focus-visible {
+  outline: 3px solid #6269f5;
+  outline-offset: 2px;
 }
 
 .auth-title {

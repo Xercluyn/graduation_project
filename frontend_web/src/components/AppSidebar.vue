@@ -1,5 +1,6 @@
 <script setup>
-import { ui, navigate, showToast, logout } from "../store.js";
+import { computed } from "vue";
+import { ui, navigate, showToast, logout, isStudent, STUDENT_PAGES } from "../store.js";
 import BrandLogo from "./BrandLogo.vue";
 
 // サーバのセッションを消し、画面のデータも消してログイン画面へ
@@ -13,7 +14,11 @@ const NAV = [
   { page: "students", icon: "👥", label: "生徒管理" },
   { page: "diagnosis", icon: "⋈", label: "TIPI-J診断" },
   { page: "history", icon: "▤", label: "履歴" },
+  { page: "seating", icon: "chair", label: "席替え表" },
 ];
+
+/** 生徒にはTIPI-J診断だけを出す */
+const items = computed(() => (isStudent() ? NAV.filter((n) => STUDENT_PAGES.includes(n.page)) : NAV));
 </script>
 
 <template>
@@ -25,7 +30,7 @@ const NAV = [
 
     <nav class="nav-list" aria-label="メインメニュー">
       <button
-        v-for="item in NAV"
+        v-for="item in items"
         :key="item.page"
         type="button"
         class="nav-item"
@@ -34,7 +39,16 @@ const NAV = [
         :aria-label="item.label"
         @click="navigate(item.page)"
       >
-        <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span>
+        <span class="nav-icon" aria-hidden="true">
+          <!-- 椅子: 絵文字はカラーになるので、ほかのアイコンと同じ文字色 (currentColor) の線画にする -->
+          <svg v-if="item.icon === 'chair'" class="nav-icon-svg" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 3h10v9H7z" />
+            <path d="M5 12h14v3H5z" />
+            <path d="M7 15v6M17 15v6" />
+          </svg>
+          <template v-else>{{ item.icon }}</template>
+        </span>
         <span>{{ item.label }}</span>
       </button>
     </nav>
@@ -50,3 +64,12 @@ const NAV = [
     </div>
   </aside>
 </template>
+
+<style scoped>
+.nav-icon-svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  margin: 0 auto;
+}
+</style>

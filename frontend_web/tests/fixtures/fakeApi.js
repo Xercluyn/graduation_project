@@ -52,6 +52,7 @@ export function createFakeApi(initial = createSampleState()) {
   /** Accounts made through POST /auth/signup or addTeacher(): { id, name, email } */
   const teachers = [];
   const passwords = new Map(); // email -> password (a fake: the real server keeps only a hash)
+  const studentPasswords = new Map(); // student id -> password
   let currentUser = { ...FAKE_USER };
   const exports = new Map();
   let nextGroupingId = 1;
@@ -112,6 +113,19 @@ export function createFakeApi(initial = createSampleState()) {
     let m;
     if (path.startsWith("/auth/")) return authRoute(method, path, body);
     if (!currentUser) throw new HttpError(401, "ログインしてください");
+    const asStudent = currentUser.role === "student";
+    if (path.startsWith("/student/")) {
+      if (!asStudent) throw new HttpError(403, "生徒のアカウントでログインしてください");
+      if (method === "PUT" && path === "/student/scores") {
+        if (!validScores(body?.scores)) throw new HttpError(400, "診断結果が正しくありません");
+        const idx = findIndex(currentUser.id);
+        db.students[idx] = { ...db.students[idx], registered: true, scores: { ...body.scores } };
+        currentUser = studentUser(db.students[idx]);
+        return [200, { ...currentUser }];
+      }
+      throw new HttpError(404, "Not Found");
+    }
+    if (asStudent) throw new HttpError(403, "先生のアカウントでログインしてください");
     if (method === "GET" && path === "/state") return [200, structuredClone(db)];
     if (method === "GET" && path === "/students/next-id") {
       const nums = db.students.map((s) => Number(s.id));
@@ -174,6 +188,27 @@ export function createFakeApi(initial = createSampleState()) {
       currentUser = { ...teacher };
       return [200, { ...teacher }];
     }
+    if (method === "POST" && path === "/auth/student/signup") {
+      const id = String(body?.id ?? "").trim();
+      const password = typeof body?.password === "string" ? body.password : "";
+      if (!ID_PATTERN.test(id)) throw new HttpError(400, "学籍番号は6桁の数字で入力してください");
+      if (password.length < 8) throw new HttpError(400, "パスワードは8文字以上にしてください");
+      const student = db.students.find((s) => s.id === id);
+      if (!student) throw new HttpError(404, "この学籍番号は登録されていません。先生に確認してください");
+      if (studentPasswords.has(id)) throw new HttpError(409, "この学籍番号はすでに登録されています。ログインしてください");
+      studentPasswords.set(id, password);
+      currentUser = studentUser(student);
+      return [201, { ...currentUser }];
+    }
+    if (method === "POST" && path === "/auth/student/login") {
+      const id = String(body?.id ?? "").trim();
+      const student = db.students.find((s) => s.id === id);
+      if (!student || studentPasswords.get(id) !== body?.password) {
+        throw new HttpError(401, "学籍番号またはパスワードが正しくありません");
+      }
+      currentUser = studentUser(student);
+      return [200, { ...currentUser }];
+    }
     if (method === "POST" && path === "/auth/logout") {
       currentUser = null;
       return [204, undefined];
@@ -191,6 +226,15 @@ export function createFakeApi(initial = createSampleState()) {
       return [201, { ...teacher }];
     }
     throw new HttpError(404, "Not Found");
+  }
+
+  function studentUser(student) {
+    return { role: "student", ...structuredClone(student) };
+  }
+
+  /** Give a student on the roster an account (like the student sign-up page). */
+  function addStudentAccount(id, password) {
+    studentPasswords.set(id, password);
   }
 
   function addTeacher({ name, email, password }) {
@@ -235,6 +279,8 @@ export function createFakeApi(initial = createSampleState()) {
     },
     /** Register an account that can log in. */
     addTeacher,
+    /** Give a student on the roster an account: addStudentAccount(id, password). */
+    addStudentAccount,
     /** End the session, as if the cookie had expired. */
     logOut() {
       currentUser = null;

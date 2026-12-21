@@ -37,12 +37,20 @@ MSG_DUPLICATE_EMAIL = "そのメールアドレスはすでに登録されてい
 # Login: the same message for an unknown email and a wrong password (do not reveal which emails exist).
 MSG_LOGIN_FAILED = "メールアドレスまたはパスワードが正しくありません"
 MSG_LOGIN_REQUIRED = "ログインしてください"
+# Student accounts (学籍番号 + password): shared with frontend_web/src/pages/AuthPage.vue (keep them identical).
+MSG_STUDENT_NOT_IN_ROSTER = "この学籍番号は登録されていません。先生に確認してください"
+MSG_STUDENT_ACCOUNT_EXISTS = "この学籍番号はすでに登録されています。ログインしてください"
+MSG_STUDENT_LOGIN_FAILED = "学籍番号またはパスワードが正しくありません"
+# A logged-in user calling the other role's API (403).
+MSG_TEACHER_ONLY = "先生のアカウントでログインしてください"
+MSG_STUDENT_ONLY = "生徒のアカウントでログインしてください"
 
 ALL_MESSAGES = {
     MSG_STUDENT_ID, MSG_NAME, MSG_DUPLICATE_ID, MSG_SCORES, MSG_NOT_FOUND, MSG_DIAGNOSIS,
     MSG_GROUP_SIZE, MSG_TOO_FEW, MSG_GROUPING_NOT_FOUND, MSG_NO_EXPORT, MSG_BAD_REQUEST,
     MSG_TEACHER_NAME, MSG_EMAIL, MSG_PASSWORD_REQUIRED, MSG_PASSWORD_SHORT, MSG_PASSWORD_LONG,
-    MSG_DUPLICATE_EMAIL, MSG_LOGIN_FAILED, MSG_LOGIN_REQUIRED,
+    MSG_DUPLICATE_EMAIL, MSG_LOGIN_FAILED, MSG_LOGIN_REQUIRED, MSG_STUDENT_NOT_IN_ROSTER,
+    MSG_STUDENT_ACCOUNT_EXISTS, MSG_STUDENT_LOGIN_FAILED, MSG_TEACHER_ONLY, MSG_STUDENT_ONLY,
 }
 
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
@@ -81,6 +89,35 @@ class LoginIn(BaseModel):
     password: Any = None
 
 
+class StudentAuthIn(BaseModel):
+    id: Any = None
+    password: Any = None
+
+
+def student_login_values(body: StudentAuthIn) -> tuple[str, str]:
+    """(trimmed student id, password); empty strings when missing (the login then simply fails)."""
+    password = body.password if isinstance(body.password, str) else ""
+    return _text(body.id), password
+
+
+def check_student_signup(body: StudentAuthIn) -> tuple[str, str]:
+    """(student id, password) in AuthPage.vue's order; raises 400 with its message."""
+    sid, password = student_login_values(body)
+    if not STUDENT_ID_RE.fullmatch(sid):
+        raise bad_request(MSG_STUDENT_ID)
+    check_password(password)
+    return sid, password
+
+
+def check_password(password: str) -> None:
+    if not password:
+        raise bad_request(MSG_PASSWORD_REQUIRED)
+    if len(password) < PASSWORD_MIN:
+        raise bad_request(MSG_PASSWORD_SHORT)
+    if len(password) > PASSWORD_MAX:
+        raise bad_request(MSG_PASSWORD_LONG)
+
+
 def login_values(body: LoginIn) -> tuple[str, str]:
     """(normalized email, password); empty strings when missing (the login then simply fails)."""
     email = _text(body.email).lower()
@@ -101,12 +138,7 @@ def check_signup(body: SignupIn) -> tuple[str, str, str]:
         raise bad_request(MSG_TEACHER_NAME)
     if len(email) > EMAIL_MAX or not EMAIL_RE.fullmatch(email):
         raise bad_request(MSG_EMAIL)
-    if not password:
-        raise bad_request(MSG_PASSWORD_REQUIRED)
-    if len(password) < PASSWORD_MIN:
-        raise bad_request(MSG_PASSWORD_SHORT)
-    if len(password) > PASSWORD_MAX:
-        raise bad_request(MSG_PASSWORD_LONG)
+    check_password(password)
     return name, email, password
 
 
@@ -186,7 +218,7 @@ def validation_message(path: str, errors: list) -> str:
         err = (e.get("ctx") or {}).get("error") if isinstance(e, dict) else None
         if err is not None and str(err) in ALL_MESSAGES:
             return str(err)
-    if path.startswith("/api/students") and path.endswith("/scores"):
+    if path == "/api/student/scores" or (path.startswith("/api/students") and path.endswith("/scores")):
         return MSG_DIAGNOSIS
     if path.startswith("/api/settings/group-size") or path.startswith("/api/groupings"):
         return MSG_GROUP_SIZE

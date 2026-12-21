@@ -134,18 +134,16 @@ describe("HistoryPage", () => {
     expect(modal.text()).toContain("5人制 ／ 合計 15名 ／ 3グループ");
     expect(modal.findAll(".group-box")).toHaveLength(3);
     expect(modal.find(".group-averages").text()).toContain("外向性");
-    // The demo record predates the server grouping: it has no layout, so no groups.json to download.
     expect(modal.find("a[download]").exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it("offers groups.json for a grouping made by the server", async () => {
-    const { record } = await createGrouping(5);
+  it("does not offer a groups.json download in the detail, even for a server grouping", async () => {
+    await createGrouping(5);
     const wrapper = mount(HistoryPage, { attachTo: document.body });
     await wrapper.findAll("button.history-card")[0].trigger("click");
-    const link = wrapper.find(".modal-card a[download]");
-    expect(link.attributes("href")).toBe(`/api/groupings/${record.id}/groups.json`);
-    expect(link.text()).toBe("groups.json をダウンロード");
+    expect(wrapper.find(".modal-card").exists()).toBe(true);
+    expect(wrapper.find(".modal-card a[download]").exists()).toBe(false);
     wrapper.unmount();
   });
 

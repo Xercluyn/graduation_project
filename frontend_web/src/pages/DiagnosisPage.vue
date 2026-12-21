@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { TRAITS, TIPI_QUESTIONS, SCALE_LABELS, SCORE_MAX, scoreAnswers } from "../lib/tipi.js";
-import { state, saveStudent, setStudentScores, nextStudentId, showToast } from "../store.js";
+import { state, ui, saveStudent, setStudentScores, nextStudentId, showToast, isStudent, saveOwnScores } from "../store.js";
 import RadarChart from "../components/RadarChart.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 
@@ -49,8 +49,27 @@ function backToIntro() {
   view.value = "intro";
 }
 
+// ---------------------------------------------------------------- student (own result only)
+
+/** 生徒の結果の保存: "" | "saving" | "saved" | "error" */
+const ownSave = ref("");
+const ownSaveError = ref("");
+
+async function saveOwn() {
+  ownSave.value = "saving";
+  const error = await saveOwnScores(scores.value);
+  ownSave.value = error ? "error" : "saved";
+  ownSaveError.value = error ?? "";
+  if (error) showToast(error, { error: true });
+}
+
 function finish() {
   scores.value = scoreAnswers(answers.value);
+  if (isStudent()) {
+    view.value = "result";
+    saveOwn();
+    return;
+  }
   regMode.value = "existing";
   if (!state.students.some((s) => s.id === targetId.value)) {
     targetId.value = state.students[0]?.id ?? "";
@@ -152,7 +171,9 @@ async function saveAsNew() {
       <ul class="diag-notes">
         <li>所要時間は約1〜2分です。1問ずつ順番に回答していきます。</li>
         <li>直感に一番近いものを <strong>1（全くそう思わない）〜 7（強くそう思う）</strong> で選んでください。</li>
-        <li>診断完了後、そのまま生徒管理画面へ結果を登録できます。</li>
+        <li v-if="isStudent()">診断が終わると、結果は自動で保存され先生に届きます。ほかの人の結果は見えません。</li>
+        <li v-else>診断完了後、そのまま生徒管理画面へ結果を登録できます。</li>
+        <li v-if="isStudent() && ui.user?.registered">すでに回答済みです。もう一度診断すると、前回の結果は今回の結果に置き換わります。</li>
       </ul>
 
       <div class="center-action">
@@ -232,7 +253,16 @@ async function saveAsNew() {
         </div>
       </div>
 
-      <div class="register-box">
+      <div v-if="isStudent()" class="register-box own-save" role="status">
+        <p v-if="ownSave === 'saving'" class="register-box-desc">結果を保存しています…</p>
+        <p v-else-if="ownSave === 'saved'" class="register-box-title">✓ 結果を保存しました。回答ありがとうございました。</p>
+        <template v-else-if="ownSave === 'error'">
+          <p class="register-box-desc own-save-error">保存できませんでした：{{ ownSaveError }}</p>
+          <button type="button" class="primary-pill-btn sm" @click="saveOwn">もう一度保存する</button>
+        </template>
+      </div>
+
+      <div v-else class="register-box">
         <h3 class="register-box-title">このまま管理画面に追加・登録</h3>
         <p class="register-box-desc">既存の生徒に結果を紐づけるか、新しい生徒として追加できます。</p>
 
@@ -305,6 +335,10 @@ async function saveAsNew() {
 </template>
 
 <style scoped>
+.own-save-error {
+  color: #c62828;
+}
+
 .scale-btn.selected {
   border-color: #6872ff;
   background: #f0f1ff;

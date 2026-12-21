@@ -6,6 +6,8 @@ API contract: see backend/README.md. Errors are {"detail": "<Japanese message>"}
 using the same messages as frontend_web/src/store.js.
 
 Every /api route except /api/auth/* needs a login (session cookie); without one the answer is 401.
+Teachers (email + password) use every route except /api/student/*; students (学籍番号 + password) use only
+/api/student/* (their own TIPI-J result). The other role gets 403.
 """
 
 import json
@@ -25,8 +27,9 @@ from attention.classlevel import seating
 
 from . import auth, db, grouping, schemas
 from .schemas import (MSG_DIAGNOSIS, MSG_DUPLICATE_EMAIL, MSG_DUPLICATE_ID, MSG_GROUP_SIZE, MSG_GROUPING_NOT_FOUND,
-                      MSG_LOGIN_FAILED, MSG_LOGIN_REQUIRED, MSG_NO_EXPORT, MSG_NOT_FOUND, MSG_TOO_FEW,
-                      bad_request)
+                      MSG_LOGIN_FAILED, MSG_LOGIN_REQUIRED, MSG_NO_EXPORT, MSG_NOT_FOUND,
+                      MSG_STUDENT_ACCOUNT_EXISTS, MSG_STUDENT_LOGIN_FAILED, MSG_STUDENT_NOT_IN_ROSTER,
+                      MSG_STUDENT_ONLY, MSG_TEACHER_ONLY, MSG_TOO_FEW, bad_request)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIST = REPO_ROOT / "frontend_web" / "dist"
@@ -50,22 +53,50 @@ def current_teacher(request: Request, conn: sqlite3.Connection) -> Optional[dict
     return db.session_teacher(conn, auth.token_hash(token), int(time.time()))
 
 
+def current_student(request: Request, conn: sqlite3.Connection) -> Optional[dict]:
+    """{id, name, registered, scores} of the logged-in student, or None."""
+    token = request.cookies.get(auth.SESSION_COOKIE)
+    if not token:
+        return None
+    return db.session_student(conn, auth.token_hash(token), int(time.time()))
+
+
+def student_user(student: dict) -> dict:
+    """What the front end gets for a logged-in student (teachers have no `role`: {id, name, email})."""
+    return {"role": "student", **student}
+
+
 def require_login(request: Request, conn: sqlite3.Connection = Depends(get_conn)) -> None:
-    """App-wide dependency: every /api route except /api/auth/* answers 401 without a live session."""
-    if request.url.path.startswith("/api/auth/"):
+    """App-wide dependency: every /api route except /api/auth/* answers 401 without a live session,
+    and 403 when the session is the other role's (students: /api/student/* only)."""
+    path = request.url.path
+    if path.startswith("/api/auth/"):
         return
     teacher = current_teacher(request, conn)
-    if teacher is None:
+    student = None if teacher else current_student(request, conn)
+    if teacher is None and student is None:
         raise bad_request(MSG_LOGIN_REQUIRED, 401)
-    request.state.teacher = teacher
+    if path.startswith("/api/student/"):
+        if student is None:
+            raise bad_request(MSG_STUDENT_ONLY, 403)
+        request.state.student = student
+    else:
+        if teacher is None:
+            raise bad_request(MSG_TEACHER_ONLY, 403)
+        request.state.teacher = teacher
 
 
-def start_session(conn: sqlite3.Connection, response: Response, teacher_id: int) -> None:
-    """Create a session row (inside a transaction) and send its token as an HttpOnly cookie."""
+def start_session(conn: sqlite3.Connection, response: Response, teacher_id: Optional[int] = None,
+                  student_id: Optional[str] = None) -> None:
+    """Create a teacher or student session row (inside a transaction) and send its token as an HttpOnly cookie."""
     token = auth.new_session_token()
     now = int(time.time())
-    db.create_session(conn, auth.token_hash(token), teacher_id, now, now + auth.SESSION_SECONDS,
-                      datetime.now().astimezone().isoformat(timespec="seconds"))
+    created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    if student_id is not None:
+        db.create_student_session(conn, auth.token_hash(token), student_id, now, now + auth.SESSION_SECONDS,
+                                  created_at)
+    else:
+        db.create_session(conn, auth.token_hash(token), teacher_id, now, now + auth.SESSION_SECONDS, created_at)
     # secure=False so it works on http://localhost; set it to True when the app is served over HTTPS.
     response.set_cookie(auth.SESSION_COOKIE, token, max_age=auth.SESSION_SECONDS, httponly=True,
                         samesite="lax", path="/", secure=False)
@@ -179,11 +210,64 @@ def create_app(db_path: Union[str, Path, None] = None, seed: Optional[bool] = No
 
     @app.get("/api/auth/me")
     def me(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
-        """The logged-in teacher, or 401."""
+        """The logged-in teacher {id, name, email} or student {role: "student", id, name, registered, scores}, or 401."""
         teacher = current_teacher(request, conn)
-        if teacher is None:
-            raise bad_request(MSG_LOGIN_REQUIRED, 401)
-        return teacher
+        if teacher is not None:
+            return teacher
+        student = current_student(request, conn)
+        if student is not None:
+            return student_user(student)
+        raise bad_request(MSG_LOGIN_REQUIRED, 401)
+
+    # ------------------------------------------------------------ student accounts
+
+    @app.post("/api/auth/student/signup", status_code=201)
+    def student_signup(body: schemas.StudentAuthIn, response: Response,
+                       conn: sqlite3.Connection = Depends(get_conn)):
+        """A student on the teacher's roster sets a password for their 学籍番号, and is logged in."""
+        sid, password = schemas.check_student_signup(body)
+        password_hash = auth.hash_password(password)  # slow on purpose: done before the write lock
+        created_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        try:
+            with db.transaction(conn):
+                if not db.student_exists(conn, sid):
+                    raise bad_request(MSG_STUDENT_NOT_IN_ROSTER, 404)
+                if db.student_account_exists(conn, sid):
+                    raise bad_request(MSG_STUDENT_ACCOUNT_EXISTS, 409)
+                db.insert_student_account(conn, sid, password_hash, created_at)
+                start_session(conn, response, student_id=sid)
+                return student_user(db.get_student(conn, sid))
+        except sqlite3.IntegrityError:  # the same id signed up by a concurrent request
+            raise bad_request(MSG_STUDENT_ACCOUNT_EXISTS, 409)
+
+    @app.post("/api/auth/student/login")
+    def student_login(body: schemas.StudentAuthIn, response: Response,
+                      conn: sqlite3.Connection = Depends(get_conn)):
+        """Check the 学籍番号 and password; on success start a student session (cookie)."""
+        sid, password = schemas.student_login_values(body)
+        stored = db.get_student_password_hash(conn, sid) if sid else None
+        if stored is None:
+            auth.hash_password(password)  # same work as a real check, so timing does not reveal accounts
+            raise bad_request(MSG_STUDENT_LOGIN_FAILED, 401)
+        if not password or not auth.verify_password(password, stored):
+            raise bad_request(MSG_STUDENT_LOGIN_FAILED, 401)
+        with db.transaction(conn):
+            start_session(conn, response, student_id=sid)
+            return student_user(db.get_student(conn, sid))
+
+    # ------------------------------------------------------------ the logged-in student's own diagnosis
+
+    @app.put("/api/student/scores")
+    def set_own_scores(request: Request, body: schemas.ScoresIn, conn: sqlite3.Connection = Depends(get_conn)):
+        """Save the TIPI-J result of the logged-in student (only their own record) → {role, id, name, ...}."""
+        scores = schemas.clean_scores(body.scores)
+        if scores is None:
+            raise bad_request(MSG_DIAGNOSIS)
+        with db.transaction(conn):
+            student = db.set_scores(conn, request.state.student["id"], scores)
+            if student is None:
+                raise bad_request(MSG_NOT_FOUND, 404)
+            return student_user(student)
 
     @app.post("/api/auth/logout", status_code=204)
     def logout(request: Request, conn: sqlite3.Connection = Depends(get_conn)):

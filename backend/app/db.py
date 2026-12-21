@@ -12,6 +12,12 @@ Tables:
       "pbkdf2_sha256$<iterations>$<salt hex>$<hash hex>" (see backend/app/auth.py), never the password.
   sessions(token_hash, teacher_id, created_at, expires_at)
       logins. token_hash = SHA-256 of the cookie value (the raw token is not stored); expires_at = unix seconds.
+  student_accounts(student_id, password_hash, created_at)
+      a student's own login (学籍番号 + password), made on the student sign-up page. Only a student already in
+      `students` can make one; it follows the student when the teacher edits the id and goes when the student
+      is deleted (ON UPDATE / DELETE CASCADE).
+  student_sessions(token_hash, student_id, created_at, expires_at)
+      student logins, like `sessions` (the same cookie; a token is in one table or the other).
 
 The connection runs in autocommit mode; writes go through `transaction()` (BEGIN IMMEDIATE ... COMMIT).
 """
@@ -63,6 +69,17 @@ CREATE TABLE IF NOT EXISTS teachers (
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     teacher_id INTEGER NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS student_accounts (
+    student_id    TEXT PRIMARY KEY REFERENCES students(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS student_sessions (
+    token_hash TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES students(id) ON UPDATE CASCADE ON DELETE CASCADE,
     created_at TEXT NOT NULL,
     expires_at INTEGER NOT NULL
 );
@@ -325,4 +342,40 @@ def session_teacher(conn: sqlite3.Connection, token_hash: str, now: int) -> Opti
 
 
 def delete_session(conn: sqlite3.Connection, token_hash: str) -> None:
+    """End a teacher or student login."""
     conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+    conn.execute("DELETE FROM student_sessions WHERE token_hash = ?", (token_hash,))
+
+
+# ---------------------------------------------------------------- student accounts (学籍番号 + password)
+
+def student_account_exists(conn: sqlite3.Connection, student_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM student_accounts WHERE student_id = ?", (student_id,)).fetchone() is not None
+
+
+def insert_student_account(conn: sqlite3.Connection, student_id: str, password_hash: str, created_at: str) -> None:
+    """Call inside a transaction, after checking that the student exists and has no account yet."""
+    conn.execute("INSERT INTO student_accounts (student_id, password_hash, created_at) VALUES (?, ?, ?)",
+                 (student_id, password_hash, created_at))
+
+
+def get_student_password_hash(conn: sqlite3.Connection, student_id: str) -> Optional[str]:
+    """Only for checking a login; never send the hash out."""
+    row = conn.execute("SELECT password_hash FROM student_accounts WHERE student_id = ?", (student_id,)).fetchone()
+    return None if row is None else row["password_hash"]
+
+
+def create_student_session(conn: sqlite3.Connection, token_hash: str, student_id: str, now: int, expires_at: int,
+                           created_at: str) -> None:
+    """Store a student login (also drops expired ones). Call inside a transaction."""
+    conn.execute("DELETE FROM student_sessions WHERE expires_at <= ?", (now,))
+    conn.execute("INSERT INTO student_sessions (token_hash, student_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                 (token_hash, student_id, created_at, expires_at))
+
+
+def session_student(conn: sqlite3.Connection, token_hash: str, now: int) -> Optional[dict[str, Any]]:
+    """{id, name, registered, scores} of the student of a live session, or None."""
+    row = conn.execute(
+        "SELECT st.* FROM student_sessions s JOIN students st ON st.id = s.student_id "
+        "WHERE s.token_hash = ? AND s.expires_at > ?", (token_hash, now)).fetchone()
+    return None if row is None else _student(row)
