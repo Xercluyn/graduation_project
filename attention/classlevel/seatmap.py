@@ -10,7 +10,8 @@ Click where the HEAD of whoever sits in each seat appears (seated height).
   n / p        next / previous group letter
 A "table" in the analysis is one group letter. Make groups of 4-6 students who sit together (both sides
 of a long table count), so a long table of 10 becomes two groups.
-  + / -        grow / shrink the match radius (max_dist, shown as circles)
+  + / -        grow / shrink the minimum match radius (max_dist, shown as circles); at run time
+               the radius also grows with each person's box width (`--radius-widths`, default 0.6)
   s            save        q / Esc   quit (asks nothing; save first)
 
 `--auto` pre-fills seats from heads detected on that frame, so you only correct them.
@@ -29,7 +30,7 @@ from pathlib import Path
 import cv2
 
 from ..recording import SessionRecord, protocol_json_path
-from .seats import Seat, SeatMap
+from .seats import RADIUS_WIDTHS, Seat, SeatMap, person_head_point
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 
@@ -147,7 +148,9 @@ def main(argv=None) -> int:
     p.add_argument("reference", type=Path, help="image or video from the fixed camera")
     p.add_argument("--out", type=Path, default=Path("runs/seats.json"))
     p.add_argument("--frame-at", type=float, default=0.0, help="seconds into a video")
-    p.add_argument("--max-dist", type=float, default=80.0, help="match radius in pixels")
+    p.add_argument("--max-dist", type=float, default=80.0, help="minimum match radius in pixels")
+    p.add_argument("--radius-widths", type=float, default=RADIUS_WIDTHS,
+                   help="match radius in person box widths, if larger than --max-dist (0 = off)")
     p.add_argument("--auto", action="store_true", help="pre-fill seats from detected heads")
     p.add_argument("--imgsz", type=int, default=1280)
     args = p.parse_args(argv)
@@ -159,12 +162,13 @@ def main(argv=None) -> int:
         seat_map = SeatMap.load(args.out).scaled((w, h))
         seats = list(seat_map.seats)
         args.max_dist = seat_map.max_dist
+        args.radius_widths = seat_map.radius_widths
         print(f"Loaded {len(seats)} seats from {args.out}")
     elif args.auto:
         from ..sideview.detect import SideViewDetector
 
         det = SideViewDetector(imgsz=args.imgsz).detect(frame)
-        seats = seats_from_points([p.head_point() for p in det.persons])
+        seats = seats_from_points([person_head_point(p) for p in det.persons])
         print(f"Auto: {len(seats)} heads detected")
 
     state = {"seats": seats, "table_idx": 0, "max_dist": args.max_dist}
@@ -183,7 +187,7 @@ def main(argv=None) -> int:
     cv2.setMouseCallback(win, on_mouse)
     scale = max(w, h) / 1500
     while True:
-        sm = SeatMap(state["seats"], (w, h), state["max_dist"])
+        sm = SeatMap(state["seats"], (w, h), state["max_dist"], args.radius_widths)
         cv2.imshow(win, draw(frame, sm, table_letter(state["table_idx"]), scale))
         key = cv2.waitKey(30) & 0xFF
         if key in (ord("q"), 27):

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>授業の様子</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" class="defs">
+  <defs>
+    <pattern id="checker" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#3a3a3a"/><path d="M0 0h3v3H0zM3 3h3v3H3z" fill="#f2f2f2"/>
+    </pattern>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect width="6" height="6" fill="#f9c74f"/><path d="M1 1h1v1H1zM4 4h1v1H4z" fill="#0c0c0c"/>
+    </pattern>
+  </defs>
+</svg>
+
+<header class="top">
+  <h1 data-i18n="title"></h1>
+  <nav class="views" data-i18n-label="views">
+    <button type="button" id="tab-replay" data-i18n="replay"></button>
+    <button type="button" id="tab-live"><span data-i18n="live"></span><span class="dot" aria-hidden="true"> ●</span></button>
+  </nav>
+  <div class="tools">
+    <label class="check"><input type="checkbox" id="seats-toggle"><span data-i18n="showSeats"></span></label>
+    <button type="button" id="lang"></button>
+    <button type="button" id="full" data-i18n="fullscreen" aria-keyshortcuts="F"></button>
+  </div>
+</header>
+
+<p id="notice" class="notice" role="alert" hidden></p>
+
+<main>
+  <div class="line">
+    <p class="prompt" aria-hidden="true"><span class="command">C:\class&gt; <span id="command"></span></span><i class="cursor"></i></p>
+    <div id="run-replay" class="run">
+      <button type="button" id="play" class="action" aria-keyshortcuts="Space"></button>
+      <div id="speeds" class="seg" role="group" data-i18n-label="speed">
+        <button type="button" data-speed="10">10x</button><button type="button" data-speed="30">30x</button><button type="button" data-speed="60">60x</button>
+      </div>
+    </div>
+    <div id="run-live" class="run" hidden>
+      <button type="button" id="open-lesson" class="action" hidden data-i18n="openLesson"></button>
+      <button type="button" id="start" class="action" data-i18n="start"></button>
+      <button type="button" id="stop" class="action stop" data-i18n="stop"></button>
+    </div>
+  </div>
+
+  <section id="bar-replay" class="line">
+    <span class="pick"><select id="lesson" data-i18n-label="lesson"></select></span>
+    <input type="range" id="scrub" min="0" max="1" step="1" value="0" data-i18n-label="position">
+    <output id="clock"></output>
+  </section>
+  <section id="bar-live" class="line" hidden>
+    <strong id="live-state" class="state" role="status"></strong>
+    <span id="live-detail" class="detail"></span>
+    <output id="elapsed"></output>
+  </section>
+
+  <section class="figures" id="now">
+    <div class="attentive"><h2><span class="mark" aria-hidden="true">█</span> <span data-i18n="attentive"></span></h2><p class="big" id="f-attentive"></p></div>
+    <div class="head_down"><h2><span class="mark" aria-hidden="true">▓</span> <span data-i18n="head_down"></span></h2><p class="big" id="f-head_down"></p></div>
+    <div class="unknown"><h2><span class="mark" aria-hidden="true">░</span> <span data-i18n="unknown"></span></h2><p class="big" id="f-unknown"></p></div>
+    <div class="persons"><h2 data-i18n="persons"></h2><p class="big" id="f-persons"></p></div>
+  </section>
+
+  <section class="timeline">
+    <div class="line"><h2 data-i18n="timeline"></h2><span id="phase" class="phase"></span><span id="window-note" class="muted"></span></div>
+    <div id="events" class="events"></div>
+    <div id="chart" class="chart"></div>
+    <div id="tip" class="tip" hidden></div>
+  </section>
+
+  <section class="details">
+    <div class="tabs">
+      <button type="button" id="p-details" data-i18n="details"></button>
+      <button type="button" id="p-summary" data-i18n="summary"></button>
+    </div>
+    <div id="panel-details" class="split">
+      <div><p class="prompt" aria-hidden="true">C:\class&gt; groups</p><div id="groups" class="groups"></div></div>
+      <div><p class="prompt" aria-hidden="true">C:\class&gt; behaviours</p><dl id="behaviours" class="behaviours"></dl></div>
+    </div>
+    <div id="panel-summary-wrap" hidden>
+      <div class="line ai-line">
+        <p class="prompt" aria-hidden="true">C:\class&gt; summary</p>
+        <button type="button" id="ai-make" class="action" hidden></button>
+        <span id="ai-status"></span>
+      </div>
+      <div id="panel-summary" class="summary"></div>
+    </div>
+  </section>
+
+  <section id="seats-card" hidden data-i18n-label="seats">
+    <p class="prompt"><span aria-hidden="true">C:\class&gt; seats</span> <span class="muted" data-i18n="seatsNote"></span></p>
+    <div id="seats" class="seats"></div>
+  </section>
+</main>
+
+<footer data-i18n="note"></footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -25,6 +25,23 @@ each person's frames: per seat with `--seats`, otherwise per in-memory tracker i
 from the previous frame, `HeadTracker`). Tracker ids are only kept in memory and never written. Class / seat CSVs get the columns writing, resting,
 laptop_active, laptop_passive; with `--seats` also `<out>.groups.csv` (per group = seat letter).
 
+Behaviours mined from a live-class video, meanings decided by the user (2026-12-21):
+  peer          helping a neighbour / looking at a neighbour's screen = participation (no movement
+                cap: talking and pointing move the body).
+  chin on hand  thinking = engaged (counts as participation when still).
+  out of seat   standing / walking (seat-based rise, or a seat-free upright thigh) = a neutral
+                category of its own: never participation, not off-task.
+  leaning back  an UNKNOWN frame with the head upright becomes ATTENTIVE (focused on the own task)
+                unless resting, laptop_passive (hands off for minutes), turned around, out of seat,
+                or fidgeting (body activity > --max-activity) -- `episodes.apply_leaning_back`,
+                applied after the sub-labels per tracked person. Also counts as participation.
+peer (the turn part), leaning back and out of seat are judged against each person's OWN usual
+pose over the run (`baselines.py`, approved 2026-12-21: fixed thresholds misfired per seat) -- a
+pair that always face each other across a table is their usual pose, not peer interaction. The
+debug-overlay letters show the raw frame-level flags (before the baselines).
+The class CSV gets the per-window shares of persons with peer, chin_on_hand, out_of_seat and
+leaning_back; the behaviour CSV the matching per-seat shares. Headphones are not detectable.
+
 `--view back` switches the attention rule for a camera at the back of the room (facing the front
 = back of the head toward the camera). Default thresholds are untuned.
 """
@@ -50,10 +67,11 @@ from .aggregate import (
     aggregate_seat_windows, aggregate_windows, frame_counts, write_behaviour_csv, write_csv,
     write_group_csv, write_seat_csv,
 )
-from .episodes import SUBS, PersonFrame, assign_subs, frame_sub
-from .label import ClassThresholds, frame_detail, label_person  # noqa: F401 (label_person re-exported)
+from .baselines import BaselineThresholds, apply_baselines, untracked_frame
+from .episodes import SUBS, PersonFrame, apply_leaning_back, assign_subs, frame_sub
+from .label import ClassThresholds, frame_detail, label_person, used_labels  # noqa: F401 (label_person re-exported)
 from .report import load_events
-from .seats import SeatMap, assign_seats
+from .seats import SeatMap, assign_persons, assign_seats
 
 
 def sample_due(t: float, next_t: float | None, fps: float) -> tuple[bool, float | None]:
@@ -101,6 +119,9 @@ def format_shares(counts: FrameCounts) -> str:
     parts = [f"{s.value} {counts.counts.get(s, 0) / total:4.0%}" for s in LABELS]
     if counts.subs.get("writing"):
         parts.append(f"writing {counts.subs['writing'] / total:4.0%}")
+    for name in ("peer", "out_of_seat"):
+        if counts.flags.get(name):
+            parts.append(f"{name} {counts.flags[name] / total:4.0%}")
     return f"t={counts.t:7.1f}s persons={counts.persons:2d}  " + "  ".join(parts)
 
 
@@ -129,8 +150,16 @@ def seat_behaviour(
     facing_fn=None,
     head_fn=None,
     hand_activity_fn=None,
+    peer: list | None = None,
+    chin: list | None = None,
+    standing_pose: list | None = None,
+    lean_back_head_height: float | None = None,
 ) -> tuple[dict[str, SeatBehaviourObs], dict]:
     """Behaviour per occupied seat in one processed frame.
+
+    `peer` / `chin` / `standing_pose` are per-person values (behaviour.peer_flags, chin_on_hand,
+    standing_pose); out_of_seat = seat-based standing OR the seat-free standing pose. With
+    `lean_back_head_height`, leaning_back is filled from the head height.
 
     `prev` maps seat id -> keypoints of the previous processed frame; seats that are empty now
     drop out of it, so activity restarts (None) after an absence. Returns (observations, new prev).
@@ -155,9 +184,15 @@ def seat_behaviour(
         state = labels[i] if labels is not None else State.UNKNOWN
         objs = object_labels[i] if object_labels is not None else []
         facing = facing_fn(state, objs, b, head_fn(kp) is not None)
+        pose = standing_pose[i] if standing_pose is not None else None
         obs[sid] = SeatBehaviourObs(
             facing, None if b.standing is None else bool(b.standing),
-            bool(b.turned_back), b.head_height, act, hand)
+            bool(b.turned_back), b.head_height, act, hand,
+            peer=bool(peer[i]) if peer is not None else False,
+            chin_on_hand=chin[i] if chin is not None else None,
+            out_of_seat=b.standing is True or pose is True,
+            leaning_back=(behaviour.leaning_back(b.head_height, lean_back_head_height)
+                          if lean_back_head_height is not None else None))
         new_prev[sid] = kp
     return obs, new_prev
 
@@ -198,11 +233,19 @@ class HeadTracker:
 
 
 def person_frame(t: float, kp, detail, objects, prev_kp, view: str, thresholds: ClassThresholds,
-                 seat_head_xy=None) -> PersonFrame:
-    """Inputs of the time-based sub-labels for one person in one processed frame."""
+                 seat_head_xy=None, *, peer: bool = False, chin_on_hand: bool | None = None,
+                 out_of_seat: bool = False, neighbour_sides=frozenset()) -> PersonFrame:
+    """Inputs of the time-based sub-labels for one person in one processed frame.
+
+    `peer` (frame-level lean over a neighbour's laptop) / `neighbour_sides` need the whole frame
+    and come from the caller, like `chin_on_hand` / `out_of_seat`; out_of_seat is also set when
+    the seat-based standing check fires. peer / leaning_back / out_of_seat are frame-level here;
+    `baselines.apply_baselines` recomputes them per person after the run. The raw inputs of the
+    baselines (face direction, head height / y, body scale, standing pose) are filled too."""
     from . import behaviour
 
     b = behaviour.behaviour_flags(kp, seat_head_xy, view=view)
+    head = behaviour.head_point(kp)
     laptops = [o.box for o in objects if o.label == "laptop"]
     return PersonFrame(
         t=float(t),
@@ -215,7 +258,34 @@ def person_frame(t: float, kp, detail, objects, prev_kp, view: str, thresholds: 
         hand_activity=behaviour.hand_activity(prev_kp, kp) if prev_kp is not None else None,
         wrist_on_keyboard=behaviour.wrist_on_keyboard(kp, laptops, thresholds.keyboard_margin),
         leaning_back=behaviour.leaning_back(b.head_height, thresholds.lean_back_head_height),
+        turned_back=bool(b.turned_back),
+        out_of_seat=bool(out_of_seat) or b.standing is True,
+        peer=bool(peer),
+        chin_on_hand=chin_on_hand,
+        face_dir=behaviour.face_direction(kp),
+        neighbour_sides=frozenset(neighbour_sides),
+        peer_lean=bool(peer),
+        head_height=b.head_height,
+        head_y=head[1] if head is not None else None,
+        scale=behaviour.body_scale(kp),
+        standing_pose=behaviour.standing_pose(kp),
     )
+
+
+def baseline_records(records, th: BaselineThresholds = BaselineThresholds()):
+    """records with peer / leaning_back / out_of_seat recomputed against each key's own
+    baselines (`baselines.apply_baselines`); untracked persons via `baselines.untracked_frame`."""
+    out = [[(key, untracked_frame(pf) if key is None else pf) for key, pf in persons]
+           for persons in records]
+    by_key: dict = defaultdict(list)
+    for fi, persons in enumerate(records):
+        for pi, (key, pf) in enumerate(persons):
+            if key is not None:
+                by_key[key].append((fi, pi, pf))
+    for key, items in by_key.items():
+        for (fi, pi, _), pf in zip(items, apply_baselines([pf for _, _, pf in items], th)):
+            out[fi][pi] = (key, pf)
+    return out
 
 
 def resolve_subs(records, thresholds: ClassThresholds) -> list[list[str]]:
@@ -235,12 +305,42 @@ def resolve_subs(records, thresholds: ClassThresholds) -> list[list[str]]:
     return out
 
 
+def resolve_states(records, subs, max_activity: float) -> list[list[State]]:
+    """State per frame and person after the leaning-back rule (`episodes.apply_leaning_back`),
+    per key like `resolve_subs`; untracked persons per single frame."""
+    out = [[pf.state for _, pf in persons] for persons in records]
+    by_key: dict = defaultdict(list)
+    for fi, persons in enumerate(records):
+        for pi, (key, pf) in enumerate(persons):
+            if key is None:
+                out[fi][pi] = apply_leaning_back([pf], [subs[fi][pi]], max_activity)[0]
+            else:
+                by_key[key].append((fi, pi, pf))
+    for items in by_key.values():
+        states = apply_leaning_back([pf for _, _, pf in items],
+                                    [subs[fi][pi] for fi, pi, _ in items], max_activity)
+        for (fi, pi, _), st in zip(items, states):
+            out[fi][pi] = st
+    return out
+
+
+def person_flags(pf: PersonFrame) -> dict[str, bool]:
+    """Behaviour flags of one person-frame for the class CSV (aggregate.FLAGS)."""
+    return {"peer": pf.peer, "chin_on_hand": pf.chin_on_hand is True,
+            "out_of_seat": pf.out_of_seat, "leaning_back": pf.leaning_back is True}
+
+
 def behaviour_marks(o: SeatBehaviourObs) -> str:
-    """Debug-overlay letters: F = facing front, L = facing own laptop, S = standing,
-    T = turned around."""
+    """Debug-overlay letters (raw frame-level flags, before the per-person baselines):
+    F = facing front, L = facing own laptop, W = writing, S = standing,
+    T = turned around, P = peer interaction, C = chin on hand, O = out of seat, B = leaning back."""
     facing = {"front": "F", "laptop": "L"}.get(getattr(o.facing, "value", o.facing), "")
     sub = {"writing": "W"}.get(getattr(o, "sub", ""), "")
-    return facing + sub + "".join(c for c, on in (("S", o.standing), ("T", o.turned_back)) if on)
+    flags = (("S", o.standing), ("T", o.turned_back), ("P", getattr(o, "peer", False)),
+             ("C", getattr(o, "chin_on_hand", None) is True),
+             ("O", getattr(o, "out_of_seat", False)),
+             ("B", getattr(o, "leaning_back", None) is True))
+    return facing + sub + "".join(c for c, on in flags if on)
 
 
 def resolve_thresholds(path: Path | None, view: str | None) -> ClassThresholds:
@@ -274,7 +374,9 @@ def annotate_labels(frame, det, labels: list[State], seat_map: SeatMap | None = 
     return out
 
 
-def run(args) -> int:
+def run(args, on_frame=None, should_stop=None) -> int:
+    """`on_frame(FrameCounts, {seat_id: State})` gets each processed frame's provisional labels
+    (before the after-run rules); `should_stop()` is polled every loop and ends the run normally."""
     thresholds = resolve_thresholds(args.thresholds, args.view)
     view = getattr(thresholds, "view", "front")
     print(f"Camera view: {view}")
@@ -283,6 +385,7 @@ def run(args) -> int:
         print(f"{len(events)} lesson events loaded from {args.events}")
 
     from ..sideview.detect import SideViewDetector  # heavy import
+    from . import behaviour
 
     out = args.out or default_out(args.source)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -305,7 +408,7 @@ def run(args) -> int:
     writer = None
     next_t: float | None = None
     try:
-        while True:
+        while should_stop is None or not should_stop():
             item = src.read()
             if item is None:
                 break
@@ -317,21 +420,32 @@ def run(args) -> int:
                 continue
             det = detector.detect(frame, track=False)
             objects = [det.assignments.get(i, []) for i in range(len(det.persons))]
-            object_labels = [[o.label for o in objs] for objs in objects]
-            details = [frame_detail(p.keypoints, object_labels[i], thresholds)
+            details = [frame_detail(p.keypoints, objects[i], thresholds)
                        for i, p in enumerate(det.persons)]
+            # a head-down person is not "facing the laptop" they are not using (front view: all labels)
+            object_labels = [
+                used_labels(p.keypoints, objs, thresholds) if d.state == State.HEAD_DOWN
+                else {o.label for o in objs}
+                for p, objs, d in zip(det.persons, objects, details)]
             labels = [d.state for d in details]
+            kpts = [p.keypoints for p in det.persons]
+            peer = behaviour.peer_flags(
+                kpts, [[o.box for o in objs if o.label == "laptop"] for objs in objects])
+            chin = [behaviour.chin_on_hand(kp) for kp in kpts]
+            sides = behaviour.neighbour_sides(kpts)
+            pose = [behaviour.standing_pose(kp) for kp in kpts]
             marks: dict[int, str] = {}
             assignment: dict[int, str] = {}
             seat_xy: dict[str, tuple[float, float]] = {}
             if seat_base is not None:
                 if seat_map is None:
                     seat_map = seat_base.scaled((frame.shape[1], frame.shape[0]))
-                assignment = assign_seats([p.head_point() for p in det.persons], seat_map)
+                assignment = assign_persons(det.persons, seat_map)
                 seat_xy = {s.id: (s.x, s.y) for s in seat_map.seats}
                 b_obs, prev_kpts = seat_behaviour(
-                    assignment, [p.keypoints for p in det.persons], seat_map, view, prev_kpts,
-                    labels=labels, object_labels=object_labels)
+                    assignment, kpts, seat_map, view, prev_kpts,
+                    labels=labels, object_labels=object_labels, peer=peer, chin=chin,
+                    standing_pose=pose, lean_back_head_height=thresholds.lean_back_head_height)
                 behaviour_obs.append((t, b_obs))
                 marks = {i: behaviour_marks(b_obs[sid]) for i, sid in assignment.items()}
                 keys = dict(assignment)
@@ -343,7 +457,9 @@ def run(args) -> int:
                 key = keys.get(i)
                 pf = person_frame(t, p.keypoints, details[i], objects[i],
                                   prev_person.get(key) if key is not None else None, view,
-                                  thresholds, seat_xy.get(key) if seat_base is not None else None)
+                                  thresholds, seat_xy.get(key) if seat_base is not None else None,
+                                  peer=peer[i], chin_on_hand=chin[i], out_of_seat=pose[i] is True,
+                                  neighbour_sides=sides[i])
                 persons.append((key, pf))
                 if key is not None:
                     new_prev[key] = p.keypoints
@@ -351,8 +467,11 @@ def run(args) -> int:
             times.append(t)
             records.append(persons)
             seat_assign.append(assignment)
-            counts = frame_counts(t, labels, [frame_sub(pf) for _, pf in persons])
+            counts = frame_counts(t, labels, [frame_sub(pf) for _, pf in persons],
+                                  [person_flags(pf) for _, pf in persons])
             frames.append(counts)
+            if on_frame is not None:
+                on_frame(counts, labels_by_seat(assignment, labels))
             if len(frames) % max(1, round(args.fps * args.window)) == 0:
                 print(format_shares(counts))
             if args.debug_video:
@@ -372,16 +491,25 @@ def run(args) -> int:
     if not frames:
         print("No frames processed; nothing written.")
         return 1
-    # time-based sub-labels (writing motion, resting, laptop active/passive), then recount
+    # per-person baselines (peer turn / leaning back / out of seat against the person's own
+    # usual pose), then the time-based sub-labels (writing motion, resting, laptop
+    # active/passive), then the leaning-back rule (needs the sub-labels), then recount
+    records = baseline_records(records)
     subs = resolve_subs(records, thresholds)
-    frames = [frame_counts(t, [pf.state for _, pf in persons], fsubs)
-              for t, persons, fsubs in zip(times, records, subs)]
-    seat_obs = [(t, {sid: (persons[i][1].state, fsubs[i]) for i, sid in assignment.items()})
-                for t, persons, fsubs, assignment in zip(times, records, subs, seat_assign)]
+    states = resolve_states(records, subs, args.max_activity)
+    frames = [frame_counts(t, fstates, fsubs, [person_flags(pf) for _, pf in persons])
+              for t, persons, fstates, fsubs in zip(times, records, states, subs)]
+    seat_obs = [(t, {sid: (fstates[i], fsubs[i]) for i, sid in assignment.items()})
+                for t, fstates, fsubs, assignment in zip(times, states, subs, seat_assign)]
     if behaviour_obs:
         behaviour_obs = [
-            (t, {sid: dataclasses.replace(b_obs[sid], sub=fsubs[i]) for i, sid in assignment.items()})
-            for (t, b_obs), fsubs, assignment in zip(behaviour_obs, subs, seat_assign)]
+            (t, {sid: dataclasses.replace(
+                b_obs[sid], sub=fsubs[i], peer=persons[i][1].peer,
+                out_of_seat=persons[i][1].out_of_seat, leaning_back=persons[i][1].leaning_back,
+                chin_on_hand=persons[i][1].chin_on_hand)
+                for i, sid in assignment.items()})
+            for (t, b_obs), fsubs, assignment, persons
+            in zip(behaviour_obs, subs, seat_assign, records)]
     rows = aggregate_windows(frames, args.window)
     write_csv(rows, out)
     print(f"{len(frames)} frames -> {len(rows)} windows of {args.window:g}s; saved {out}")

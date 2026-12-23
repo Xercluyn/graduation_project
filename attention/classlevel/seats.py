@@ -2,7 +2,13 @@
 
 A seat is the expected head position of whoever sits there, clicked once on a reference frame
 from the fixed camera (`python -m attention.classlevel.seatmap`). Each frame, detected heads are
-matched one-to-one to seats; a seat with no head within `max_dist` pixels counts as absent.
+matched one-to-one to seats; a seat with no head within the match radius counts as absent.
+
+Match radius per person = max(max_dist, radius_widths * person box width). A fixed pixel radius
+was too tight for a student near the camera: in the 2026-12-16 back-view self-test (2560x1440,
+max_dist 80) the head of a seated student using a laptop / writing / phone sat 80-125 px from the
+clicked seat while the box was ~500 px wide, so the seat was matched in only ~10% of protocol
+frames. 0.6 box widths matched 81-97% of present frames there, with no other head inside the radius.
 
 Names live in a separate `seat_id,name` CSV that lists ONLY students who consented to per-student
 analysis. Names are joined at report time and never written into the per-seat results CSV.
@@ -19,6 +25,9 @@ from pathlib import Path
 from typing import Sequence
 
 
+RADIUS_WIDTHS = 0.6
+
+
 @dataclass(frozen=True)
 class Seat:
     id: str
@@ -30,7 +39,8 @@ class Seat:
 class SeatMap:
     seats: list[Seat]
     image_size: tuple[int, int]  # (w, h) of the reference frame the seats were clicked on
-    max_dist: float = 80.0  # pixels in the reference frame
+    max_dist: float = 80.0  # pixels in the reference frame (minimum match radius)
+    radius_widths: float = RADIUS_WIDTHS  # match radius in person box widths (0 = fixed max_dist)
 
     def __post_init__(self) -> None:
         ids = [s.id for s in self.seats]
@@ -52,12 +62,14 @@ class SeatMap:
             [Seat(s.id, s.x * sx, s.y * sy) for s in self.seats],
             (int(w), int(h)),
             self.max_dist * math.sqrt(sx * sy),
+            self.radius_widths,
         )
 
     def save(self, path: str | Path) -> None:
         data = {
             "image_size": list(self.image_size),
             "max_dist": self.max_dist,
+            "radius_widths": self.radius_widths,
             "seats": [{"id": s.id, "x": round(s.x, 1), "y": round(s.y, 1)} for s in self.seats],
         }
         Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -69,25 +81,39 @@ class SeatMap:
             [Seat(str(s["id"]), float(s["x"]), float(s["y"])) for s in data["seats"]],
             (int(data["image_size"][0]), int(data["image_size"][1])),
             float(data.get("max_dist", 80.0)),
+            float(data.get("radius_widths", RADIUS_WIDTHS)),  # absent in older seat maps
         )
 
+    def radius(self, width: float | None) -> float:
+        """Match radius for a person whose box is `width` pixels wide (None: max_dist)."""
+        if width is None or self.radius_widths <= 0:
+            return self.max_dist
+        return max(self.max_dist, self.radius_widths * float(width))
 
-def assign_seats(head_points: Sequence[tuple[float, float]], seat_map: SeatMap) -> dict[int, str]:
-    """Person index -> seat id; one-to-one, pairs farther than max_dist are dropped.
 
-    Optimal matching via scipy if available, otherwise greedy nearest-pair first (which is
-    optimal in the common case of well-separated seats).
+def assign_seats(
+    head_points: Sequence[tuple[float, float]],
+    seat_map: SeatMap,
+    widths: Sequence[float] | None = None,
+) -> dict[int, str]:
+    """Person index -> seat id; one-to-one, pairs farther than the match radius are dropped.
+
+    `widths` are the person box widths (scale the radius, see `SeatMap.radius`); without them the
+    radius is max_dist. Optimal matching via scipy if available, otherwise greedy nearest-pair
+    first (which is optimal in the common case of well-separated seats).
     """
     seats = seat_map.seats
     if not head_points or not seats:
         return {}
+    radii = [seat_map.radius(None if widths is None else widths[i]) for i in range(len(head_points))]
     dist = [[math.hypot(px - s.x, py - s.y) for s in seats] for px, py in head_points]
+    ok = [[d <= radii[i] for d in row] for i, row in enumerate(dist)]
     try:
         import numpy as np
         from scipy.optimize import linear_sum_assignment
     except ImportError:
         pairs = sorted(
-            (d, i, j) for i, row in enumerate(dist) for j, d in enumerate(row) if d <= seat_map.max_dist
+            (d, i, j) for i, row in enumerate(dist) for j, d in enumerate(row) if ok[i][j]
         )
         used_p, used_s, out = set(), set(), {}
         for d, i, j in pairs:
@@ -98,9 +124,28 @@ def assign_seats(head_points: Sequence[tuple[float, float]], seat_map: SeatMap) 
             out[i] = seats[j].id
         return out
     cost = np.array(dist)
-    big = seat_map.max_dist * 10 + 1e6
-    rows, cols = linear_sum_assignment(np.where(cost <= seat_map.max_dist, cost, big))
-    return {int(i): seats[j].id for i, j in zip(rows, cols) if cost[i, j] <= seat_map.max_dist}
+    allowed = np.array(ok)
+    big = float(cost.max()) * 10 + 1e6
+    rows, cols = linear_sum_assignment(np.where(allowed, cost, big))
+    return {int(i): seats[j].id for i, j in zip(rows, cols) if allowed[i, j]}
+
+
+def person_head_point(person) -> tuple[float, float]:
+    """Head point used for seat matching: nose, else mean of visible ears/eyes (the back view
+    usually hides the nose), else the detector's box-based fallback (`Person.head_point`)."""
+    from .behaviour import head_point
+
+    return head_point(person.keypoints) or person.head_point()
+
+
+def assign_persons(persons: Sequence, seat_map: SeatMap) -> dict[int, str]:
+    """`assign_seats` for detected persons (`sideview.detect.Person`): head point from
+    `person_head_point`, match radius scaled by each person's box width."""
+    return assign_seats(
+        [person_head_point(p) for p in persons],
+        seat_map,
+        [p.box[2] - p.box[0] for p in persons],
+    )
 
 
 def load_names(path: str | Path) -> dict[str, str]:

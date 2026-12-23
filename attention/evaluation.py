@@ -43,8 +43,8 @@ BACK_VIEW_PROTOCOL: tuple[Step, ...] = (
     Step("Stand up, face the front", State.ATTENTIVE, 10, "standing"),
     Step("Sit still, look at the board", State.ATTENTIVE, 20, "still"),
     Step("Fidget (shift, move), keep looking at the board", State.ATTENTIVE, 20, "fidget"),
-    Step("Head on your arms on the desk (sleep pose)", State.HEAD_DOWN, 60, "resting"),
-    Step("Hands off the keyboard, lean back, watch the screen", State.UNKNOWN, 130, "laptop_passive"),
+    Step("Head on your arms on the desk (sleep pose)", State.HEAD_DOWN, 90, "resting"),
+    Step("Hands off the keyboard, lean back, watch the screen", State.UNKNOWN, 180, "laptop_passive"),
     Step("Leave the camera view", State.ABSENT, 10, "absent"),
     Step("Look at the board again", State.ATTENTIVE, 15, "attentive"),
 )

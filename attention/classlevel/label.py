@@ -16,12 +16,16 @@ Front view (camera at the teacher's end) -- rules, in order:
 
 Back view (camera on the back cabinet, looking at the front) -- rules, in order:
   1. no ear and no nose visible, or fewer than 2 shoulders -> UNKNOWN
-  2. head down: ears barely above the shoulder line
-       ((mean shoulder y - mean ear y) / shoulder width <= back_head_down_ear),
-       or nose pitch >= head_down_pitch when no ear is visible
+  2. head down: nose visible and pitched down (pitch >= head_down_pitch), also when an ear is
+       visible (from behind / diagonally the ears hardly drop when writing, the nose does), or ears
+       barely above the shoulder line (`ear_rise` <= back_head_down_ear; the rise is divided by the
+       full shoulder distance, not its horizontal part, which collapses for edge-on shoulders)
        with a book/notebook                    -> HEAD_DOWN (writing)
-       with a laptop or phone                  -> UNKNOWN
-       otherwise                               -> HEAD_DOWN
+       in the sleep pose (`sleep_pose`)        -> HEAD_DOWN, whatever device is near
+       with a phone                            -> UNKNOWN
+       with a laptop and a visible wrist on its keyboard area -> UNKNOWN (using the laptop)
+       otherwise                               -> HEAD_DOWN (also beside a laptop nobody is using:
+                                                  laptops lie on every desk, decided 2026-12-23)
   3. nose and both eyes hidden, an ear visible -> ATTENTIVE (back of the head toward the
      camera = facing the front)
   4. otherwise (profile, or face turned toward the camera/back) -> UNKNOWN
@@ -31,21 +35,23 @@ learning, so a phone counts like a laptop. DISTRACTED is never produced here; th
 kept in the CSVs (always 0) so the file format stays stable.
 
 Sub-labels (decided 2026-12-09; reading is not separated for now):
-  HEAD_DOWN -> writing: a book/notebook is assigned to the person, OR (no device) the hand proxy:
+  HEAD_DOWN -> writing: a book/notebook is assigned to the person, OR (no device in use) the hand proxy:
                a wrist below the shoulder line within `writing_wrist_dx` body scales of the head
                horizontally (`frame_detail`). When the person is tracked over time, the hand proxy
                also needs steady wrist motion (`episodes.py`). COCO has no pen/pencil class.
+               A frame in the sleep pose is never writing through the hand proxy.
   HEAD_DOWN -> resting: sleep pose held, or long head-down without writing (`episodes.py`).
   UNKNOWN with a laptop -> laptop_active / laptop_passive from the hands (`episodes.py`).
 Screen content is never analysed.
 
 Thresholds are global and meant to be tuned on recordings (`ClassThresholds.load`).
-The back-view defaults are untuned until a self-test is recorded from the back cabinet.
+The back-view values come from a few single-person self-tests; re-tune them for each camera position.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Iterable
@@ -78,13 +84,14 @@ class ClassThresholds:
     head_down_pitch: float = 45.0  # pitch (deg) at/above => head down
     head_down_height: float = 0.8  # head_height (head sizes above shoulders) at/below => head down
     view: str = "front"  # camera position: "front" (teacher's end) or "back" (back of the room)
-    back_head_down_ear: float = 0.2  # back view: ear rise above shoulders (shoulder widths) at/below => head down
+    back_head_down_ear: float = 0.2  # back view: ear rise above shoulders (shoulder distances) at/below => head down
     # --- writing (HEAD_DOWN sub-label) ---
     writing_wrist_dx: float = 1.0  # hand proxy: wrist within this many body scales of the head (x)
     writing_motion_min: float = 0.12  # tracked: wrist motion per sampled frame (body scales), above jitter
     writing_motion_max: float = 0.3  # tracked: ... and at most this (bigger = gesturing / moving)
     # --- resting (HEAD_DOWN sub-label, over time) ---
-    sleep_ear_rise: float = 0.0  # back view: ear rise above shoulders (shoulder widths) at/below => sleep pose
+    sleep_ear_rise: float = 0.0  # back view: ear rise above shoulders (shoulder distances) at/below => sleep pose
+    sleep_pitch: float = 65.0  # back view: nose pitch (deg) at/above => sleep pose
     sleep_head_height: float = 0.3  # front view: head_height (head sizes) at/below => sleep pose
     sleep_max_activity: float = 0.1  # sleep pose also needs body activity at/below this
     sleep_pose_seconds: float = 30.0  # sleep pose held this long => resting
@@ -118,6 +125,27 @@ def _visible(kpts: np.ndarray, idx: int) -> bool:
     return bool(kpts[idx, 2] >= MIN_CONF)
 
 
+def used_labels(kpts: np.ndarray, objects: Iterable, thresholds: ClassThresholds) -> set[str]:
+    """Labels of a person's objects without the laptops they are not using.
+
+    `objects` are detections (`.label`, `.box`) or plain label strings. Back view: a laptop counts only
+    with a visible wrist on its keyboard area (`behaviour.wrist_on_keyboard`, `keyboard_margin`).
+    A plain "laptop" string has no position, so it is assumed to be in use. Front view: all labels."""
+    from .behaviour import wrist_on_keyboard
+
+    labels, laptops = set(), []
+    for o in objects:
+        if isinstance(o, str):
+            labels.add(o)
+        elif o.label == "laptop" and thresholds.view == "back":
+            laptops.append(o.box)
+        else:
+            labels.add(o.label)
+    if laptops and wrist_on_keyboard(kpts, laptops, thresholds.keyboard_margin) is True:
+        labels.add("laptop")
+    return labels
+
+
 def _head_down_state(labels: set[str]) -> State:
     """Head down: a book/notebook means writing (wins over a device); a device alone is UNKNOWN."""
     if labels & WRITING_OBJECTS:
@@ -142,39 +170,64 @@ def _label_front(kpts: np.ndarray, labels: set[str], thresholds: ClassThresholds
     return State.UNKNOWN
 
 
-def _label_back(kpts: np.ndarray, labels: set[str], thresholds: ClassThresholds) -> State:
+def ear_rise(kpts: np.ndarray) -> float | None:
+    """Mean visible ear height above the mid-shoulder line, in shoulder distances. None without a
+    visible ear or without both shoulders."""
     ears = [i for i in (L_EAR, R_EAR) if _visible(kpts, i)]
-    nose = _visible(kpts, NOSE)
-    shoulders_ok = _visible(kpts, L_SHOULDER) and _visible(kpts, R_SHOULDER)
-    if (not ears and not nose) or not shoulders_ok:
-        return State.UNKNOWN
-
+    if not ears or not (_visible(kpts, L_SHOULDER) and _visible(kpts, R_SHOULDER)):
+        return None
+    dist = math.hypot(kpts[L_SHOULDER, 0] - kpts[R_SHOULDER, 0], kpts[L_SHOULDER, 1] - kpts[R_SHOULDER, 1])
+    if dist <= 1e-6:
+        return None
     shoulder_y = (kpts[L_SHOULDER, 1] + kpts[R_SHOULDER, 1]) / 2
-    shoulder_w = float(abs(kpts[L_SHOULDER, 0] - kpts[R_SHOULDER, 0]))
-    if ears:
-        ear_y = float(np.mean([kpts[i, 1] for i in ears]))
-        head_down = shoulder_w > 1e-6 and (shoulder_y - ear_y) / shoulder_w <= thresholds.back_head_down_ear
-    else:
-        features = extract_side_features(kpts)
-        head_down = features is not None and features.pitch >= thresholds.head_down_pitch
-    if head_down:
-        return _head_down_state(labels)
+    return float((shoulder_y - sum(kpts[i, 1] for i in ears) / len(ears)) / dist)
 
+
+@dataclass(frozen=True)
+class BackPose:
+    """Threshold-free inputs of the back-view rule."""
+    ear_rise: float | None
+    pitch: float | None  # nose pitch (deg); None if the nose or its reference point is hidden
+    up_state: State  # label when the head is not down
+
+
+def back_pose(kpts: np.ndarray) -> BackPose | None:
+    """None = unusable (no ear and no nose, or a shoulder missing)."""
+    ears = _visible(kpts, L_EAR) or _visible(kpts, R_EAR)
+    nose = _visible(kpts, NOSE)
+    if not (ears or nose) or not (_visible(kpts, L_SHOULDER) and _visible(kpts, R_SHOULDER)):
+        return None
+    features = extract_side_features(kpts)
     face_hidden = not nose and not _visible(kpts, L_EYE) and not _visible(kpts, R_EYE)
-    if face_hidden and ears:
-        return State.ATTENTIVE
-    return State.UNKNOWN
+    return BackPose(ear_rise(kpts), None if features is None else features.pitch,
+                    State.ATTENTIVE if face_hidden and ears else State.UNKNOWN)
+
+
+def _back_sleep(pose: BackPose, thresholds: ClassThresholds) -> bool:
+    return ((pose.ear_rise is not None and pose.ear_rise <= thresholds.sleep_ear_rise)
+            or (pose.pitch is not None and pose.pitch >= thresholds.sleep_pitch))
+
+
+def label_back_pose(pose: BackPose | None, labels: set[str], thresholds: ClassThresholds) -> State:
+    """`labels` = `used_labels` of the person."""
+    if pose is None:
+        return State.UNKNOWN
+    if (pose.pitch is not None and pose.pitch >= thresholds.head_down_pitch) or (
+            pose.ear_rise is not None and pose.ear_rise <= thresholds.back_head_down_ear):
+        return State.HEAD_DOWN if _back_sleep(pose, thresholds) else _head_down_state(labels)
+    return pose.up_state
 
 
 def label_person(
     keypoints: np.ndarray,
-    object_labels: Iterable[str] = (),
+    objects: Iterable = (),
     thresholds: ClassThresholds = ClassThresholds(),
 ) -> State:
-    labels = set(object_labels)
+    """`objects`: the person's detections, or plain label strings (see `used_labels`)."""
     kpts = np.asarray(keypoints, dtype=float)
+    labels = used_labels(kpts, objects, thresholds)
     if thresholds.view == "back":
-        return _label_back(kpts, labels, thresholds)
+        return label_back_pose(back_pose(kpts), labels, thresholds)
     return _label_front(kpts, labels, thresholds)
 
 
@@ -186,14 +239,14 @@ def _body_scale(kpts: np.ndarray) -> float | None:
     return body_scale(kpts)
 
 
-def hand_writing_proxy(kpts, object_labels: Iterable[str] = (),
+def hand_writing_proxy(kpts, objects: Iterable = (),
                        thresholds: ClassThresholds = ClassThresholds()) -> bool:
-    """No device near the person, and a visible wrist below the shoulder line within
+    """No device in use (`used_labels`), and a visible wrist below the shoulder line within
     `writing_wrist_dx` body scales of the head horizontally (hand on the desk under the head)."""
     from .behaviour import head_point
 
     k = np.asarray(kpts, dtype=float)
-    if set(object_labels) & DEVICES:
+    if used_labels(k, objects, thresholds) & DEVICES:
         return False
     head = head_point(k)
     scale = _body_scale(k)
@@ -208,19 +261,12 @@ def hand_writing_proxy(kpts, object_labels: Iterable[str] = (),
 
 
 def sleep_pose(kpts, thresholds: ClassThresholds = ClassThresholds()) -> bool:
-    """Head at or below the shoulder line (head on the arms / desk). Body stillness is checked over
-    time in `episodes.py`."""
+    """Head at or below the shoulder line, or (back view) nose pointing steeply down: head on the
+    arms / desk. Body stillness and the hold time are checked over time in `episodes.py`."""
     k = np.asarray(kpts, dtype=float)
     if thresholds.view == "back":
-        ears = [i for i in (L_EAR, R_EAR) if _visible(k, i)]
-        if not ears or not (_visible(k, L_SHOULDER) and _visible(k, R_SHOULDER)):
-            return False
-        shoulder_w = float(abs(k[L_SHOULDER, 0] - k[R_SHOULDER, 0]))
-        if shoulder_w <= 1e-6:
-            return False
-        shoulder_y = (k[L_SHOULDER, 1] + k[R_SHOULDER, 1]) / 2
-        ear_y = float(np.mean([k[i, 1] for i in ears]))
-        return (shoulder_y - ear_y) / shoulder_w <= thresholds.sleep_ear_rise
+        pose = back_pose(k)
+        return pose is not None and _back_sleep(pose, thresholds)
     features = extract_side_features(k)
     return (features is not None and features.head_height is not None
             and features.head_height <= thresholds.sleep_head_height)
@@ -231,7 +277,7 @@ class FrameDetail:
     """Per-person, per-frame label plus the inputs of the sub-labels."""
     state: State
     book: bool  # head down with a book/notebook -> writing
-    hand_writing: bool  # head down, hand proxy (needs motion when tracked)
+    hand_writing: bool  # head down, not the sleep pose, hand proxy (needs motion when tracked)
     sleep_pose: bool  # head down in the sleep pose
     laptop: bool  # UNKNOWN with a laptop assigned (candidate for laptop_active / laptop_passive)
 
@@ -243,19 +289,23 @@ class FrameDetail:
 
 def frame_detail(
     keypoints: np.ndarray,
-    object_labels: Iterable[str] = (),
+    objects: Iterable = (),
     thresholds: ClassThresholds = ClassThresholds(),
 ) -> FrameDetail:
-    labels = set(object_labels)
+    """`objects`: the person's detections, or plain label strings (see `used_labels`)."""
+    objects = list(objects)
     kpts = np.asarray(keypoints, dtype=float)
+    assigned = {o if isinstance(o, str) else o.label for o in objects}
+    labels = used_labels(kpts, objects, thresholds)
     state = label_person(kpts, labels, thresholds)
     down = state == State.HEAD_DOWN
     book = down and bool(labels & WRITING_OBJECTS)
-    hand = down and not book and hand_writing_proxy(kpts, labels, thresholds)
+    sleep = down and not book and sleep_pose(kpts, thresholds)
+    hand = down and not book and not sleep and hand_writing_proxy(kpts, labels, thresholds)
     return FrameDetail(
         state=state,
         book=book,
         hand_writing=hand,
-        sleep_pose=down and not book and sleep_pose(kpts, thresholds),
-        laptop=state == State.UNKNOWN and "laptop" in labels,
+        sleep_pose=sleep,
+        laptop=state == State.UNKNOWN and "laptop" in assigned,
     )

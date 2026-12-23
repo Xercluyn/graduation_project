@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from attention.classifier import State
-from attention.classlevel.label import ClassThresholds, label_person
+from attention.classlevel.label import ClassThresholds, ear_rise, label_person
 from attention.sideview.features import L_EAR, L_EYE, L_SHOULDER, NOSE, R_EAR, R_EYE, R_SHOULDER
 
 BACK = ClassThresholds(view="back")
@@ -102,3 +102,25 @@ def test_front_view_unchanged_by_default():
     # back-of-head pose is not attentive for a front camera
     assert ClassThresholds().view == "front"
     assert label_person(back_of_head()) == State.UNKNOWN
+
+
+def test_nose_pitch_counts_even_with_an_ear_visible():
+    # profile, ear high above the shoulders (rise 0.67), nose 60 deg below the ear -> writing pose
+    k = kpts(nose=(110, 117), l_ear=(100, 100), l_sh=(70, 140), r_sh=(130, 140))
+    assert label_person(k, thresholds=BACK) == State.HEAD_DOWN
+    assert label_person(k, ["laptop"], BACK) == State.UNKNOWN
+    assert label_person(k, ["laptop", "book"], BACK) == State.HEAD_DOWN
+    assert label_person(k, thresholds=ClassThresholds(view="back", head_down_pitch=70)) == State.UNKNOWN
+
+
+def test_hidden_nose_gives_no_pitch():
+    k = back_of_head()
+    k[NOSE] = (100, 135, 0.4)  # steep, but below the confidence limit
+    assert label_person(k, thresholds=BACK) == State.ATTENTIVE
+
+
+def test_ear_rise_uses_the_full_shoulder_distance():
+    # edge-on shoulders: 6 px apart horizontally, 80 px vertically; mid-shoulder y = 140
+    k = kpts(l_ear=(100, 132), l_sh=(97, 100), r_sh=(103, 180))
+    assert ear_rise(k) == pytest.approx(8 / np.hypot(6, 80))  # 0.10, not 8 / 6 = 1.33
+    assert label_person(k, thresholds=BACK) == State.HEAD_DOWN

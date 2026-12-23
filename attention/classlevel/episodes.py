@@ -14,11 +14,16 @@ Sub-labels (decided 2026-12-09):
                     - lasts rest_minutes in total.
                   An episode is a run of head-down-not-writing frames with gaps (other states,
                   absence) of at most rest_gap_seconds. The WHOLE episode is relabelled.
-  laptop_active   UNKNOWN with a laptop, a wrist on the keyboard area now, hand motion >=
-                  laptop_hand_motion_min on the keyboard within the last active_window_seconds, and
-                  not leaning back.
+  laptop_active   UNKNOWN with a laptop, a wrist on the keyboard area now, and hand motion >=
+                  laptop_hand_motion_min on the keyboard within the last active_window_seconds
+                  (leaning back while typing is focused work, 2026-12-21).
   laptop_passive  UNKNOWN with a laptop, not active, hands away from the keyboard or still, and not
                   leaning in (leaning back or unknown), for passive_minutes (same gap rule).
+
+Leaning back (decided 2026-12-21, `apply_leaning_back`): an UNKNOWN frame with the head upright
+(leaning back) is ATTENTIVE -- focused on the own task -- unless a disengagement sign is present:
+resting or laptop_passive sub-label, turned around, out of seat, or fidgeting (body activity >
+max_activity). Applied after the sub-labels; HEAD_DOWN and other states are never changed.
 
 Limits: games with keyboard/mouse look active, and a video watched while leaning in looks active.
 This is "hands-on vs hands-off", not whether the work is on-task. Screen content is never analysed.
@@ -53,6 +58,18 @@ class PersonFrame:
     hand_activity: float | None = None
     wrist_on_keyboard: bool | None = None
     leaning_back: bool | None = None
+    turned_back: bool = False
+    out_of_seat: bool = False  # standing / walking (seat-based or seat-free pose)
+    peer: bool = False  # interacting with a neighbour (peer help, looking at their screen)
+    chin_on_hand: bool | None = None
+    # raw per-frame inputs of the per-person baselines (`baselines.apply_baselines`)
+    face_dir: int | None = None  # +1 face toward image right, -1 left
+    neighbour_sides: frozenset = frozenset()  # signs of same-depth neighbours within reach
+    peer_lean: bool = False  # leaning over a neighbour's laptop (frame-level)
+    head_height: float | None = None  # body scales above the shoulder line
+    head_y: float | None = None  # head point y (pixels)
+    scale: float | None = None  # body scale (pixels)
+    standing_pose: bool | None = None  # seat-free standing / walking pose
 
 
 def frame_sub(f: PersonFrame) -> str:
@@ -141,7 +158,7 @@ def assign_subs(frames: Sequence[PersonFrame], thresholds: ClassThresholds = Cla
                 recent.append(j)
             j += 1
         recent = [r for r in recent if times[i] - times[r] <= th.active_window_seconds]
-        if (f.laptop and f.wrist_on_keyboard is True and f.leaning_back is not True and recent):
+        if f.laptop and f.wrist_on_keyboard is True and recent:
             subs[i] = LAPTOP_ACTIVE
 
     # laptop passive
@@ -154,3 +171,20 @@ def assign_subs(frames: Sequence[PersonFrame], thresholds: ClassThresholds = Cla
             for i in ep:
                 subs[i] = LAPTOP_PASSIVE
     return subs
+
+
+def apply_leaning_back(frames: Sequence[PersonFrame], subs: Sequence[str],
+                       max_activity: float) -> list[State]:
+    """State per frame after the leaning-back rule: UNKNOWN + leaning back -> ATTENTIVE unless
+    resting / laptop_passive, turned around, out of seat, or body activity > max_activity.
+    Only UNKNOWN is overridden. `subs` are the frames' sub-labels (same order)."""
+    out = []
+    for f, sub in zip(frames, subs):
+        if (f.state == State.UNKNOWN and f.leaning_back is True
+                and sub not in (RESTING, LAPTOP_PASSIVE) and not f.turned_back
+                and not f.out_of_seat
+                and (f.body_activity is None or f.body_activity <= max_activity)):
+            out.append(State.ATTENTIVE)
+        else:
+            out.append(f.state)
+    return out

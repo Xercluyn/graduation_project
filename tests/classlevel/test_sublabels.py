@@ -19,7 +19,8 @@ from attention.classlevel.label import (
     L_WRIST, R_WRIST, ClassThresholds, frame_detail, label_person, sleep_pose,
 )
 from attention.classlevel.run import HeadTracker, resolve_subs
-from attention.sideview.features import L_EAR, L_SHOULDER, R_EAR, R_SHOULDER
+from attention.sideview.detect import DetectedObject
+from attention.sideview.features import L_EAR, L_SHOULDER, NOSE, R_EAR, R_SHOULDER
 
 BACK = ClassThresholds(view="back")
 TH = ClassThresholds()
@@ -66,7 +67,7 @@ def test_hand_proxy():
     assert frame_detail(far, [], ClassThresholds(view="back", writing_wrist_dx=2.0)).hand_writing
     above = back_kpts(HEAD_DOWN, wrist=(120, 120))  # above the shoulder line
     assert not frame_detail(above, [], BACK).hand_writing
-    # with a laptop the person is UNKNOWN (laptop use), not writing
+    # a laptop given by name only counts as in use: UNKNOWN (laptop use), not writing
     d = frame_detail(on_desk, ["laptop"], BACK)
     assert d.state == State.UNKNOWN and d.laptop and not d.hand_writing
 
@@ -163,7 +164,7 @@ def test_laptop_active():
     assert subs[[f.t for f in frames].index(15.0)] == "laptop_active"
     assert subs[[f.t for f in frames].index(15.5)] == ""
     leaning = laptop_frames(0, 30, wrist_on_keyboard=True, hand_activity=0.1, leaning_back=True)
-    assert "laptop_active" not in assign_subs(leaning, TH)
+    assert set(assign_subs(leaning, TH)) == {"laptop_active"}  # 2026-12-21: leaning back allowed
 
 
 def test_laptop_passive_after_2_minutes():
@@ -253,7 +254,7 @@ def test_class_csv_subs_roundtrip(tmp_path):
     path = tmp_path / "c.csv"
     write_csv(rows, path)
     header = path.read_text(encoding="utf-8").splitlines()[0].split(",")
-    assert header[-4:] == ["writing", "resting", "laptop_active", "laptop_passive"]
+    assert header[-8:-4] == ["writing", "resting", "laptop_active", "laptop_passive"]
     back = read_csv(path)
     assert back[0].subs["resting"] == pytest.approx(0.25)
     assert back[0].subs["laptop_passive"] == pytest.approx(0.25)
@@ -328,3 +329,79 @@ def test_groups_csv(tmp_path):
     assert back[1].shares["laptop_passive"] == pytest.approx(0.5)
     # no behaviour observations -> participation empty
     assert aggregate_group_windows(obs, seats, 10)[0].participation is None
+
+
+def test_steep_nose_is_sleep_pose_and_never_hand_writing():
+    from attention.sideview.features import NOSE
+
+    k = back_kpts(100.0, wrist=(120, 170))  # ears high, hand on the desk under the head
+    ear = k[3, :2] if k[3, 2] >= 0.5 else k[4, :2]
+    k[NOSE] = (ear[0] + 10, ear[1] + 40, 0.9)  # 76 deg
+    d = frame_detail(k, [], BACK)
+    assert d.state == State.HEAD_DOWN and d.sleep_pose and not d.hand_writing
+    assert frame_detail(k, ["book"], BACK).writing  # a book still wins
+    d = frame_detail(k, [], ClassThresholds(view="back", sleep_pitch=80))
+    assert not d.sleep_pose and d.hand_writing
+
+
+# ---------- a laptop counts only when it is used (back view, 2026-12-23) ----------
+
+LAPTOP = DetectedObject("laptop", (100, 150, 160, 190), 0.9)  # keyboard area y 170..210, x 70..190
+FAR_LAPTOP = DetectedObject("laptop", (400, 150, 460, 190), 0.9)
+PHONE = DetectedObject("cell phone", (110, 160, 120, 180), 0.9)
+BOOK = DetectedObject("book", (100, 160, 130, 180), 0.9)
+
+
+def test_head_down_with_hands_on_the_laptop_is_unknown():
+    d = frame_detail(back_kpts(HEAD_DOWN, wrist=(120, 180)), [LAPTOP], BACK)
+    assert d.state == State.UNKNOWN and d.laptop and not d.writing
+
+
+@pytest.mark.parametrize("wrist, writing", [(None, False), ((120, 165), True)])
+def test_head_down_beside_an_unused_laptop(wrist, writing):
+    # no visible wrist, or a wrist above the keyboard area (still on the desk under the head)
+    d = frame_detail(back_kpts(HEAD_DOWN, wrist=wrist), [LAPTOP, FAR_LAPTOP], BACK)
+    assert d.state == State.HEAD_DOWN and not d.laptop
+    assert d.hand_writing is writing
+
+
+def test_keyboard_margin_decides_what_counts_as_used():
+    k = back_kpts(HEAD_DOWN, wrist=(85, 180))  # 15 px left of the laptop box
+    assert label_person(k, [LAPTOP], BACK) == State.UNKNOWN
+    assert label_person(k, [LAPTOP], ClassThresholds(view="back", keyboard_margin=0.0)) == State.HEAD_DOWN
+
+
+def test_phone_still_unknown_beside_an_unused_laptop():
+    d = frame_detail(back_kpts(HEAD_DOWN, wrist=(120, 165)), [PHONE, FAR_LAPTOP], BACK)
+    assert d.state == State.UNKNOWN and not d.writing
+
+
+@pytest.mark.parametrize("obj", [LAPTOP, PHONE, "laptop", "cell phone"])
+def test_sleep_pose_beats_devices_but_needs_time_to_rest(obj):
+    d = frame_detail(back_kpts(SLEEP, wrist=(120, 180)), [obj], BACK)
+    assert d.state == State.HEAD_DOWN and d.sleep_pose and not d.writing and not d.laptop
+
+    def subs(seconds, activity):
+        return set(assign_subs([PersonFrame(t=i * 0.5, state=d.state, sleep_pose=d.sleep_pose,
+                                            body_activity=activity) for i in range(seconds * 2 + 1)], BACK))
+    assert subs(30, 0.05) == {"resting"}
+    assert subs(29, 0.05) == {""} and subs(30, 0.5) == {""}
+
+
+def test_book_wins_over_a_used_laptop():
+    d = frame_detail(back_kpts(HEAD_DOWN, wrist=(120, 180)), [BOOK, LAPTOP], BACK)
+    assert d.state == State.HEAD_DOWN and d.book
+
+
+def test_head_up_keeps_laptop_time_with_the_hands_off():
+    k = back_kpts()
+    k[NOSE] = (125, 105, 0.9)  # profile, head up
+    d = frame_detail(k, [FAR_LAPTOP], BACK)
+    assert d.state == State.UNKNOWN and d.laptop  # candidate for laptop_active / laptop_passive
+
+
+def test_front_view_ignores_the_hands():
+    k = back_kpts(135)
+    k[NOSE] = (100, 150, 0.9)  # pitch 45+ deg
+    assert label_person(k, [], TH) == State.HEAD_DOWN
+    assert label_person(k, [FAR_LAPTOP], TH) == State.UNKNOWN

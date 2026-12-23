@@ -11,6 +11,24 @@ Complements the attention label (`label.py`) with participation / body-language 
                 count as fidgeting); hand_activity(): the same on the wrists (writing / typing).
 - wrist_on_keyboard(): a wrist inside the keyboard area of a detected laptop.
 - leaning_back(): head upright above the shoulders (not hunched toward the screen).
+- chin_on_hand(): a wrist close to the chin (head resting on a hand).
+- standing_pose(): seat-free standing / walking check from the thigh (hip -> knee) direction.
+- face_direction(): horizontal direction the face points in the image (+1 right, -1 left).
+- peer_flags(): per frame, who is leaning over a same-depth neighbour's laptop (helper and
+                helped). Same depth = similar body scale and head height (same row), because
+                with the low camera far students' heads project inside near laptops' boxes.
+- neighbour_sides(): per person, the image sides (+1 right, -1 left) where a same-depth
+                neighbour sits close by. Mutual facing is NOT evidence at frame level (students
+                across a table always face each other): turning toward a neighbour is decided
+                against the person's own usual direction in baselines.py.
+
+Meanings decided by the user on 2026-12-21 (mined from a live-class video):
+- peer help / looking at a neighbour's screen = participation (helper and helped);
+- chin on hand = thinking / engaged;
+- out of seat / walking = a neutral category of its own (not participation);
+- leaning back = attentive (focused on own task) unless other disengagement signs are present
+  (resting, passive hands-off laptop, turned around, out of seat, fidgeting).
+Headphones are not detectable (no COCO class).
 
 Body scale = shoulder width when both shoulders are visible, else twice the nose-to-ear/eye
 distance. Thresholds are untuned defaults until checked on a self-test recording.
@@ -26,7 +44,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -44,6 +62,7 @@ from ..sideview.features import (
 )
 
 L_WRIST, R_WRIST = 9, 10  # COCO keypoint order
+L_HIP, R_HIP, L_KNEE, R_KNEE = 11, 12, 13, 14
 BODY_POINTS = (NOSE, L_EYE, R_EYE, L_EAR, R_EAR, L_SHOULDER, R_SHOULDER)
 HAND_POINTS = (L_WRIST, R_WRIST)
 
@@ -51,6 +70,14 @@ HAND_POINTS = (L_WRIST, R_WRIST)
 class BehaviourThresholds:
     standing_rise: float = 1.5  # head point above the seat reference by >= this many body scales
     max_activity: float = 0.3  # movement per sampled frame (body scales) still counted as "still"
+    # The fields below are untuned defaults (2026-12-21) until checked on a recording.
+    chin_hand_dist: float = 0.6  # wrist within this many body scales of the chin point
+    peer_head_dist: float = 2.5  # max head distance (body scales) for two people to be neighbours
+    standing_thigh_min: float = 0.8  # hip->knee vertical drop, in body scales, for a standing pose
+    standing_thigh_max_angle: float = 35.0  # thigh within this many degrees of vertical
+    peer_laptop_margin: float = 0.25  # widen a neighbour's laptop box by this x its width
+    peer_scale_ratio: float = 1.5  # same depth: max/min body scale of the two people <= this
+    peer_row_dy: float = 1.0  # same row: |head y difference| <= this x the other person's scale
 
 
 class Facing(str, Enum):
@@ -180,6 +207,164 @@ def wrist_on_keyboard(kpts, laptop_boxes, margin: float = 0.5,
 def leaning_back(head_height: float | None, threshold: float = 0.6) -> bool | None:
     """Head upright well above the shoulders (sitting back), not hunched toward the screen."""
     return None if head_height is None else head_height >= threshold
+
+
+def _chin_point(k: np.ndarray, scale: float, min_conf: float = MIN_CONF
+                ) -> tuple[float, float] | None:
+    """Nose shifted down by 0.25 x scale; without a nose, the mean of the visible eyes/ears
+    shifted down by 0.4 x scale."""
+    if _vis(k, NOSE, min_conf):
+        return float(k[NOSE, 0]), float(k[NOSE, 1]) + 0.25 * scale
+    pts = [k[i, :2] for i in (L_EAR, R_EAR, L_EYE, R_EYE) if _vis(k, i, min_conf)]
+    if not pts:
+        return None
+    m = np.mean(pts, axis=0)
+    return float(m[0]), float(m[1]) + 0.4 * scale
+
+
+def chin_on_hand(kpts, thresholds: BehaviourThresholds = BehaviourThresholds()) -> bool | None:
+    """True if a visible wrist is within chin_hand_dist x body scale of the chin point.
+    None without a head point, a body scale or a visible wrist."""
+    k = np.asarray(kpts, dtype=float)
+    scale = body_scale(k)
+    if scale is None:
+        return None
+    chin = _chin_point(k, scale)
+    wrists = [k[i, :2] for i in HAND_POINTS if i < len(k) and _vis(k, i, MIN_CONF)]
+    if chin is None or not wrists:
+        return None
+    limit = thresholds.chin_hand_dist * scale
+    return any(float(np.linalg.norm(w - np.asarray(chin))) <= limit for w in wrists)
+
+
+def standing_pose(kpts, thresholds: BehaviourThresholds = BehaviourThresholds()) -> bool | None:
+    """Seat-free standing / walking check: on some side with hip and knee visible, the thigh
+    drops >= standing_thigh_min body scales and is within standing_thigh_max_angle degrees of
+    vertical. Seated thighs are near horizontal; under a table the legs are usually hidden
+    (-> None). None if no side has both hip and knee visible, or no body scale."""
+    k = np.asarray(kpts, dtype=float)
+    scale = body_scale(k)
+    if scale is None or len(k) <= R_KNEE:
+        return None
+    usable = False
+    for hip, knee in ((L_HIP, L_KNEE), (R_HIP, R_KNEE)):
+        if not (_vis(k, hip, MIN_CONF) and _vis(k, knee, MIN_CONF)):
+            continue
+        usable = True
+        dx = float(k[knee, 0] - k[hip, 0])
+        dy = float(k[knee, 1] - k[hip, 1])
+        drop = dy / scale
+        angle = float(np.degrees(np.arctan2(abs(dx), dy)))  # 0 = straight down
+        if drop >= thresholds.standing_thigh_min and angle <= thresholds.standing_thigh_max_angle:
+            return True
+    return False if usable else None
+
+
+def face_direction(kpts) -> int | None:
+    """+1 if the face points toward image right, -1 toward image left: sign of nose x minus the
+    mean x of the visible ears (fallback: eyes). None if the nose or every ear/eye is hidden, no
+    body scale, or |dx| < 0.1 x body scale (facing the camera or away)."""
+    k = np.asarray(kpts, dtype=float)
+    if not _vis(k, NOSE, MIN_CONF):
+        return None
+    scale = body_scale(k)
+    if scale is None:
+        return None
+    refs = [k[i, 0] for i in (L_EAR, R_EAR) if _vis(k, i, MIN_CONF)]
+    if not refs:
+        refs = [k[i, 0] for i in (L_EYE, R_EYE) if _vis(k, i, MIN_CONF)]
+    if not refs:
+        return None
+    dx = float(k[NOSE, 0] - np.mean(refs))
+    if abs(dx) < 0.1 * scale:
+        return None
+    return 1 if dx > 0 else -1
+
+
+def _peer_region(box, margin: float) -> tuple[float, float, float, float]:
+    """Laptop box widened by margin x width on each side, extended above by 1.5 x height
+    (where the head of someone leaning over the screen is)."""
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
+    return x1 - margin * w, y1 - 1.5 * h, x2 + margin * w, y2
+
+
+def _in_region(pt: tuple[float, float], region) -> bool:
+    x1, y1, x2, y2 = region
+    return x1 <= pt[0] <= x2 and y1 <= pt[1] <= y2
+
+
+def peer_flags(
+    keypoints: Sequence,
+    laptop_boxes: Sequence[Sequence[tuple]],
+    thresholds: BehaviourThresholds = BehaviourThresholds(),
+) -> list[bool]:
+    """One flag per person: leaning over a same-depth neighbour's laptop.
+
+    i's head is over j's laptop (region of `_peer_region`), not over one of i's own laptops, and
+    i and j are at the same depth (`_same_depth`) -> flag i (helper) and j (helped).
+    `laptop_boxes[i]` are the laptop boxes (x1, y1, x2, y2) assigned to person i. Mutual facing
+    is not used here (see neighbour_sides / baselines.py).
+    """
+    n = len(keypoints)
+    flags = [False] * n
+    if n < 2:
+        return flags
+    ks = [np.asarray(k, dtype=float) for k in keypoints]
+    heads = [head_point(k) for k in ks]
+    scales = [body_scale(k) for k in ks]
+    margin = thresholds.peer_laptop_margin
+    boxes = [list(laptop_boxes[i]) if i < len(laptop_boxes) else [] for i in range(n)]
+
+    for i in range(n):
+        hi = heads[i]
+        if hi is None:
+            continue
+        if any(_in_region(hi, _peer_region(b, margin)) for b in boxes[i]):
+            continue  # at own screen
+        for j in range(n):
+            if j == i or not boxes[j]:
+                continue
+            if not _same_depth(hi, scales[i], heads[j], scales[j], thresholds):
+                continue
+            if any(_in_region(hi, _peer_region(b, margin)) for b in boxes[j]):
+                flags[i] = flags[j] = True
+    return flags
+
+
+def _same_depth(hi, si, hj, sj, thresholds: BehaviourThresholds) -> bool:
+    """Same depth / row: body scales within peer_scale_ratio of each other and head heights
+    within peer_row_dy x sj. False if a head or scale is missing."""
+    if hi is None or hj is None or si is None or sj is None:
+        return False
+    if max(si, sj) / min(si, sj) > thresholds.peer_scale_ratio:
+        return False
+    return abs(hi[1] - hj[1]) <= thresholds.peer_row_dy * sj
+
+
+def neighbour_sides(
+    keypoints: Sequence,
+    thresholds: BehaviourThresholds = BehaviourThresholds(),
+) -> list[set[int]]:
+    """Per person, the horizontal signs (+1 image right, -1 image left) where another person's
+    head is within peer_head_dist x min(scale_i, scale_j) and at the same depth
+    (`_same_depth`). Persons without a head point or scale -> empty set."""
+    ks = [np.asarray(k, dtype=float) for k in keypoints]
+    heads = [head_point(k) for k in ks]
+    scales = [body_scale(k) for k in ks]
+    sides: list[set[int]] = [set() for _ in ks]
+    for i, (hi, si) in enumerate(zip(heads, scales)):
+        if hi is None or si is None:
+            continue
+        for j, (hj, sj) in enumerate(zip(heads, scales)):
+            if j == i or not _same_depth(hi, si, hj, sj, thresholds):
+                continue
+            dx = hj[0] - hi[0]
+            if dx == 0:
+                continue
+            if float(np.hypot(dx, hj[1] - hi[1])) <= thresholds.peer_head_dist * min(si, sj):
+                sides[i].add(1 if dx > 0 else -1)
+    return sides
 
 
 def facing_target(
