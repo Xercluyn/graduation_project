@@ -50,11 +50,6 @@ const detail = computed(() => (openId.value ? findHistory(openId.value) : null))
         </p>
       </template>
       <GroupsGrid v-if="detail" :groups="detail.groups" show-averages />
-      <div v-if="detail && detail.layoutId" class="history-export">
-        <a class="secondary-btn" :href="`/api/groupings/${encodeURIComponent(detail.id)}/groups.json`" download>
-          groups.json をダウンロード
-        </a>
-      </div>
     </BaseModal>
   </section>
 </template>

@@ -56,8 +56,14 @@ uvicorn backend.app.main:app --reload --port 8000
 | `POST /api/auth/login` | `{email, password}` → `{id, name, email}` とセッションのCookie。違えば401 |
 | `GET /api/auth/me` | → ログイン中の `{id, name, email}`。未ログインなら401 |
 | `POST /api/auth/logout` | → 204。セッションを消し、Cookieも消す |
+| `POST /api/auth/student/signup` | `{id, password}` → 201 `{role: "student", id, name, registered, scores}`、そのままログインする (Cookie)。学籍番号が生徒一覧になければ404、登録済みなら409 |
+| `POST /api/auth/student/login` | `{id, password}` → 同じ形の生徒とセッションのCookie。違えば401 |
+| `PUT /api/student/scores` | `{scores}` → ログイン中の生徒 (自分の記録だけ。registered = true になる)。生徒のアカウント専用 |
 
 `/api/auth/` 以外はすべてログインが必要で、なければ401 `{"detail": "ログインしてください"}` になる。
+生徒のアカウント (学籍番号 + パスワード。先生が生徒一覧に登録した学籍番号だけ作れる) は `/api/student/` だけを使え、
+それ以外は403 `{"detail": "先生のアカウントでログインしてください"}`。先生のアカウントで `/api/student/` は403になる。
+`GET /api/auth/me` は先生なら `{id, name, email}`、生徒なら `{role: "student", id, name, registered, scores}` を返す。
 
 スコア `scores` は `{E, A, C, N, O}` で、それぞれ1〜7 (2項目の平均) である。
 

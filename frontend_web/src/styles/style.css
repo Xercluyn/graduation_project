@@ -1111,13 +1111,6 @@ html, body {
   background: #b02a47;
 }
 
-/* バックエンド連携: groups.json ダウンロード */
-.history-export {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
 a.secondary-btn {
   display: inline-block;
   text-decoration: none;

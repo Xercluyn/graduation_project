@@ -10,10 +10,18 @@ import { isValidScores } from "./lib/tipi.js";
  */
 export const state = reactive({ groupSize: 5, students: [], history: [] });
 
-export const PAGE_NAMES = ["home", "students", "diagnosis", "history"];
+export const PAGE_NAMES = ["home", "students", "diagnosis", "history", "seating"];
 
-/** サイドバーなしの全画面ページ（ログインしていなくても開ける）。 */
-export const AUTH_PAGES = ["login", "signup"];
+/** サイドバーなしの全画面ページ（ログインしていなくても開ける）。先生用と生徒用がある。 */
+export const AUTH_PAGES = ["login", "signup", "student-login", "student-signup"];
+
+/** 生徒のアカウントで開けるページ（TIPI-J診断だけ） */
+export const STUDENT_PAGES = ["diagnosis"];
+
+/** 生徒のアカウントでログインしているか（先生のアカウントには role がない） */
+export function isStudent() {
+  return ui.user?.role === "student";
+}
 
 const ALL_PAGES = [...PAGE_NAMES, ...AUTH_PAGES];
 
@@ -35,9 +43,11 @@ export const ui = reactive({
   authChecked: false,
 });
 
-/** ログインが確認できていないとき、ログイン画面以外は開かせない。 */
+/** ログインが確認できていないとき、ログイン画面以外は開かせない。生徒は診断ページだけ。 */
 function guardPage(page) {
-  return ui.authChecked && !ui.user && !AUTH_PAGES.includes(page) ? "login" : page;
+  if (ui.authChecked && !ui.user && !AUTH_PAGES.includes(page)) return "login";
+  if (isStudent() && !STUDENT_PAGES.includes(page) && !AUTH_PAGES.includes(page)) return STUDENT_PAGES[0];
+  return page;
 }
 
 export const TOAST_MS = 2400;
@@ -63,7 +73,7 @@ export function navigate(page) {
 
 function onHashChange() {
   const page = pageFromHash();
-  if (guardPage(page) !== page) navigate("login");
+  if (guardPage(page) !== page) navigate(guardPage(page));
   else ui.page = page;
 }
 globalThis.addEventListener?.("hashchange", onHashChange);
@@ -177,10 +187,11 @@ export async function checkSession() {
   return ui.user;
 }
 
-/** ログイン後: 利用者を記録してデータを読み込む。読み込みの失敗はトーストで知らせる。 */
+/** ログイン後: 利用者を記録してデータを読み込む（生徒は自分の情報だけなので読み込まない）。 */
 async function startSession(user) {
   ui.user = user;
   ui.authChecked = true;
+  if (isStudent()) return;
   try {
     await loadFromServer();
   } catch {
@@ -213,6 +224,46 @@ export async function login({ email, password }) {
     return e.message;
   }
   await startSession(user);
+  return null;
+}
+
+// ---------------------------------------------------------------- student accounts
+
+/**
+ * 生徒の新規登録: 先生が生徒管理に登録した学籍番号にパスワードを決め、そのままログインする。
+ * 成功なら null、失敗ならエラーメッセージ。
+ */
+export async function studentSignup({ id, password }) {
+  let user;
+  try {
+    user = await request("POST", "/auth/student/signup", { id: String(id).trim(), password });
+  } catch (e) {
+    return e.message;
+  }
+  await startSession(user);
+  return null;
+}
+
+/** 生徒のログイン (学籍番号 + パスワード)。成功なら null、失敗ならエラーメッセージ。 */
+export async function studentLogin({ id, password }) {
+  let user;
+  try {
+    user = await request("POST", "/auth/student/login", { id: String(id).trim(), password });
+  } catch (e) {
+    return e.message;
+  }
+  await startSession(user);
+  return null;
+}
+
+/** ログイン中の生徒が自分の診断結果を保存する (PUT /api/student/scores)。成功なら null、失敗ならエラーメッセージ。 */
+export async function saveOwnScores(scores) {
+  if (!isValidScores(scores)) return "診断結果が正しくありません";
+  try {
+    ui.user = await request("PUT", "/student/scores", { scores: { ...scores } });
+  } catch (e) {
+    return e.message;
+  }
   return null;
 }
 
