@@ -19,15 +19,15 @@ export const TRAIT_KEYS = TRAITS.map((t) => t.key);
 /** `reverse` items are scored 8 - answer. Items 2, 6, 8, 10 and the stability item 9 are reversed. */
 export const TIPI_QUESTIONS = [
   { id: 1, text: "活発で、外向的だと思う", trait: "E", reverse: false },
-  { id: 2, text: "他人に不満を持ちやすく、もめごとを起こしやすいと思う", trait: "A", reverse: true },
-  { id: 3, text: "しっかりしていて、頼りになると思う", trait: "C", reverse: false },
+  { id: 2, text: "他人に不満をもち、もめごとを起こしやすいと思う", trait: "A", reverse: true },
+  { id: 3, text: "しっかりしていて、自分に厳しいと思う", trait: "C", reverse: false },
   { id: 4, text: "心配性で、うろたえやすいと思う", trait: "N", reverse: false },
-  { id: 5, text: "新しい物事が好きで、変わった考えを持つと思う", trait: "O", reverse: false },
+  { id: 5, text: "新しいことが好きで、変わった考えをもつと思う", trait: "O", reverse: false },
   { id: 6, text: "ひかえめで、おとなしいと思う", trait: "E", reverse: true },
-  { id: 7, text: "思いやりがあり、温かみがあると思う", trait: "A", reverse: false },
-  { id: 8, text: "だらしなく、不注意だと思う", trait: "C", reverse: true },
-  { id: 9, text: "落ち着いていて、感情が安定していると思う", trait: "N", reverse: true },
-  { id: 10, text: "発想力に乏しく、興味関心が狭いと思う", trait: "O", reverse: true },
+  { id: 7, text: "人に気をつかう、やさしい人間だと思う", trait: "A", reverse: false },
+  { id: 8, text: "だらしなく、うっかりしていると思う", trait: "C", reverse: true },
+  { id: 9, text: "冷静で、気分が安定していると思う", trait: "N", reverse: true },
+  { id: 10, text: "発想力に欠けた、平凡な人間だと思う", trait: "O", reverse: true },
 ];
 
 export const SCALE_LABELS = [

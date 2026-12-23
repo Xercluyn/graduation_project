@@ -194,6 +194,7 @@ html, body {
   height: 250px;
   background: radial-gradient(circle at 70% 70%, rgba(196, 157, 255, 0.45), transparent 72%);
   border-radius: 60% 40% 35% 65%;
+  filter: blur(28px);
 }
 
 .page {
