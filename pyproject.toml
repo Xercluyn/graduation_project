@@ -20,5 +20,8 @@ dev = ["pytest"]
 [tool.setuptools.packages.find]
 include = ["attention*"]
 
+[tool.setuptools.package-data]
+"attention.gui" = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

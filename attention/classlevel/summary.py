@@ -37,6 +37,7 @@ import re
 import sys
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -437,6 +438,19 @@ def messages_for(template: str, findings: list[Finding], failures: list[str] | N
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
 
 
+def is_loopback(host: str) -> bool:
+    u = urllib.parse.urlsplit(host)
+    return u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def open_ollama(req, timeout: float):
+    """urlopen, but a local server is reached directly: a system proxy never sees the request."""
+    url = req if isinstance(req, str) else req.full_url
+    if is_loopback(url):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def ollama_chat(model: str = DEFAULT_MODEL, host: str = DEFAULT_HOST, timeout: float = 600) -> ModelFn:
     """A model function that calls the local Ollama server (stdlib only, no data leaves the laptop)."""
     def call(messages: list[dict]) -> str:
@@ -446,7 +460,7 @@ def ollama_chat(model: str = DEFAULT_MODEL, host: str = DEFAULT_HOST, timeout: f
             req = urllib.request.Request(f"{host.rstrip('/')}/api/chat", data=json.dumps(payload).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with open_ollama(req, timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 break
             except urllib.error.HTTPError as e:
@@ -482,6 +496,115 @@ def summarise(findings: list[Finding], model_fn: ModelFn | None = None, headline
             result.update(text=f"{h}\n\n{b}", headline=h, body=b, source="ai")
             return result
     result["note"] = "AI rewrite failed the checks twice; template used"
+    return result
+
+
+# ---------------- short summary (GUI button) ----------------
+# Three sentences: overall share, one time fact, and always how much could not be judged. The share
+# "among judged time" is left out on purpose: alone it reads much better than the data supports.
+
+SHORT_VERSION = "1"  # part of the saved summary's input hash: bump when the rules or template change
+SHORT_MAX = 220  # characters
+# Readings the camera numbers do not support, and guesses.
+SHORT_BANNED = ("集中", "注意力", "意欲", "理解", "興味", "関心", "退屈", "眠", "参加", "活発", "真剣",
+                "可能性", "思われ", "考えられ", "でしょう", "かもしれ", "おそらく", "判定できた")
+NOT_JUDGED = r"判定(?:でき(?:な|ず|ませ)|不能|不可)"
+
+SHORT_SYSTEM = ("あなたは授業記録の文章を整える編集者です。『元の文章』を、教師が一目で読める自然な日本語の"
+                "2〜3文にまとめてください。改行・見出し・記号は使わない。"
+                "規則: 1) 数値と時刻は元の文章のとおりに使い、何の数値かを変えない。新しい数値を加えない。"
+                "2) 原因・理由・推測・助言・評価を加えない。「集中」「参加」「理解」など、元の文章にない解釈の言葉を使わない。"
+                "3) 判定できなかった割合と、数値が目安であることを必ず残す。"
+                "4) 上昇・低下などの向きを変えない。5) まとめた文章だけを出力する。")
+
+
+def short_findings(facts: dict) -> list[Finding]:
+    s = facts["shares_pct"]
+    A, U = s["attentive"], s["unknown"]
+    out = [Finding("attention", f"前（先生・黒板）を向いていた割合は平均{A}%でした。", [str(A)])]
+    if "drop" in facts:
+        d = facts["drop"]
+        name = phase_name(d["phase"]) if d.get("phase") else None
+        where = f"「{name}」の中の" if name else ""
+        out.append(Finding(
+            "drop", f"その割合が最も大きく下がったのは{where}開始{d['from_min']}〜{d['from_end_min']}分から"
+                    f"{d['to_min']}〜{d['to_end_min']}分にかけてで、{d['from_pct']}%から{d['to_pct']}%へ"
+                    f"{d['points']}ポイント低下しました。",
+            [str(d[k]) for k in ("from_min", "from_end_min", "to_min", "to_end_min",
+                                 "from_pct", "to_pct", "points")],
+            change=-d["points"], phrases=[(name,)] if name else [], theme="time"))
+    elif "peak" in facts:
+        p = facts["peak"]
+        out.append(Finding("peak", f"その割合が最も高かったのは開始{p['start_min']}〜{p['end_min']}分で、"
+                                   f"{p['pct']}%でした。",
+                           [str(p["start_min"]), str(p["end_min"]), str(p["pct"])], theme="time"))
+    out.append(Finding("unknown", f"判定できなかった割合は{U}%で、数値は目安です。", [str(U)],
+                       phrases=[("目安",)], theme="caveat"))
+    return out
+
+
+def check_short(text: str, findings: list[Finding]) -> list[str]:
+    """`check`, plus: 2-3 sentences on one line, and each percentage still says what it measures."""
+    failures = check(text, findings)
+    t = norm(text)
+    tmpl = norm(template_text(findings))
+    n_sent = len(_sentences(text))
+    if not 2 <= n_sent <= 3 or len(t) > SHORT_MAX or "\n" in t.strip() or re.search(r"[#*`]", t):
+        failures.append(f"改行や記号のない2〜3文、{SHORT_MAX}字以内にしてください")
+    banned = [w for w in SHORT_BANNED if w in t and w not in tmpl]
+    if banned:
+        failures.append(f"使えない言葉: {', '.join(banned)}")
+    by_id = {f.id: f for f in findings}
+    words = DOWN_WORDS + UP_WORDS if "drop" not in by_id else UP_WORDS
+    wrong = [w for w in words if w in t and w not in tmpl]
+    if wrong:
+        failures.append(f"元の文章にない変化: {', '.join(wrong)}")
+    # what each percentage may be said about, checked within its clause (、 or 。)
+    meaning: dict[str, list[str]] = {}
+    meaning.setdefault(by_id["attention"].numbers[0], []).append("前")
+    meaning.setdefault(by_id["unknown"].numbers[0], []).append(NOT_JUDGED)
+    if "peak" in by_id:
+        meaning.setdefault(by_id["peak"].numbers[2], []).append(r"最も高|最高|開始|^\d+%で")
+        a, b, v = by_id["peak"].numbers
+        if not re.search(rf"(?<!\d){a}分?\D{{1,3}}{b}分[^。]*?(?<!\d){v}%", t):
+            failures.append("最も高かった時間帯と割合の組み合わせが違います")
+    if "drop" in by_id:
+        fm, fe, tm, te, fp, tp, _ = by_id["drop"].numbers
+        for n in (fp, tp):
+            meaning.setdefault(n, []).append(r"%から.*%")
+        if not re.search(rf"(?<!\d){fp}%から[^。]*?(?<!\d){tp}%", t):
+            failures.append(f"「{fp}%から{tp}%へ」の順で書いてください")
+        if not re.search(rf"(?<!\d){fm}分?\D{{1,3}}{fe}分[^。]*?(?<!\d){tm}分?\D{{1,3}}{te}分", t):
+            failures.append("低下した時間帯は元の文章のとおりに書いてください")
+    clauses = [c for c in re.split(r"[、。,\n]", t) if c]
+    for n, terms in meaning.items():
+        hits = [c for c in clauses if re.search(rf"(?<![\d.]){n}%", c)]
+        if any(not any(re.search(x, c) for x in terms) for c in hits) or any(
+                not any(re.search(x, c) for c in hits) for x in terms):
+            failures.append(f"{n}%が何の割合か、同じ句の中に元の文章のとおりに書いてください")
+    return failures
+
+
+def summarise_short(facts: dict, model_fn: ModelFn | None = None) -> dict:
+    """{"text", "source": "ai"|"template", "note", "attempts"}. Unlike `summarise`, an unreachable
+    model raises, so the caller can report it instead of saving a template as the result."""
+    findings = short_findings(facts)
+    tmpl = template_text(findings)
+    result = {"text": tmpl, "source": "template", "note": "", "attempts": []}
+    if model_fn is None:
+        return result
+    failures: list[str] = []
+    for _ in range(2):
+        user = f"元の文章:\n{tmpl}"
+        if failures:
+            user += "\n\n前回の出力には次の問題がありました: " + " / ".join(failures) + "。規則を守って書き直してください。"
+        text = model_fn([{"role": "system", "content": SHORT_SYSTEM}, {"role": "user", "content": user}]).strip()
+        failures = check_short(text, findings) if text else ["空の出力"]
+        result["attempts"].append({"text": text, "failures": failures})
+        if not failures:
+            result.update(text=text, source="ai")
+            return result
+    result["note"] = "AI text failed the checks twice; fixed text used"
     return result
 
 
