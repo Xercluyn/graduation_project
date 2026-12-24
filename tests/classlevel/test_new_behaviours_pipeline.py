@@ -30,12 +30,13 @@ def lean(**kw):
 def test_leaning_back_unknown_becomes_attentive():
     assert apply_leaning_back([lean()], [""], MAX) == [A]
     assert apply_leaning_back([lean(body_activity=None)], [""], MAX) == [A]
-    assert apply_leaning_back([lean(laptop=True)], ["laptop_active"], MAX) == [A]
 
 
 @pytest.mark.parametrize("frame,sub", [
     (lean(), RESTING),
     (lean(), LAPTOP_PASSIVE),
+    (lean(laptop=True), "laptop_active"),  # on the laptop is neutral (2026-12-24)
+    (lean(laptop=True), ""),
     (lean(turned_back=True), ""),
     (lean(out_of_seat=True), ""),
     (lean(body_activity=0.5), ""),  # fidgeting

@@ -112,6 +112,7 @@ class ClassThresholds:
     sleep_head_height: float = 0.3  # front view: head_height (head sizes) at/below => sleep pose
     sleep_max_activity: float = 0.1  # sleep pose also needs body activity at/below this
     sleep_pose_seconds: float = 30.0  # sleep pose held this long => resting
+    sleep_break_seconds: float = 5.0  # a hold survives interruptions up to this long (keypoint jitter)
     rest_minutes: float = 7.0  # continuous head-down without writing this long => resting
     rest_gap_seconds: float = 20.0  # gaps up to this long do not break an episode
     # --- laptop use (UNKNOWN-with-laptop sub-labels, over time) ---

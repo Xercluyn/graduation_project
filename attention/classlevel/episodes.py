@@ -9,8 +9,9 @@ Sub-labels (decided 2026-12-09):
                   head). When the hand movement is known, the hand proxy also needs steady motion:
                   writing_motion_min <= hand activity <= writing_motion_max.
   resting         HEAD_DOWN not writing, in an episode that either
-                    - holds the sleep pose (head at/below the shoulder line, body activity <=
-                      sleep_max_activity) for sleep_pose_seconds, or
+                    - holds the sleep pose (head at/below the shoulder line, median body activity
+                      over STILL_WINDOW seconds <= sleep_max_activity) for sleep_pose_seconds;
+                      interruptions up to sleep_break_seconds do not restart the hold, or
                     - lasts rest_minutes in total.
                   An episode is a run of head-down-not-writing frames with gaps (other states,
                   absence) of at most rest_gap_seconds. The WHOLE episode is relabelled.
@@ -22,7 +23,8 @@ Sub-labels (decided 2026-12-09):
 
 Leaning back (decided 2026-12-21, `apply_leaning_back`): an UNKNOWN frame with the head upright
 (leaning back) is ATTENTIVE -- focused on the own task -- unless a disengagement sign is present:
-resting or laptop_passive sub-label, turned around, out of seat, or fidgeting (body activity >
+a laptop at hand (looking at it is the neutral "on laptop" state, posture does not show focus,
+2026-12-24), resting or laptop_passive sub-label, turned around, out of seat, or fidgeting (body activity >
 max_activity). Applied after the sub-labels; HEAD_DOWN and other states are never changed.
 
 Limits: games with keyboard/mouse look active, and a video watched while leaning in looks active.
@@ -32,6 +34,7 @@ This is "hands-on vs hands-off", not whether the work is on-task. Screen content
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 from typing import Sequence
 
 from ..classifier import State
@@ -41,6 +44,7 @@ WRITING = "writing"
 RESTING = "resting"
 LAPTOP_ACTIVE = "laptop_active"
 LAPTOP_PASSIVE = "laptop_passive"
+STILL_WINDOW = 10.0  # seconds; single jittery frames must not count as movement
 SUBS = (WRITING, RESTING, LAPTOP_ACTIVE, LAPTOP_PASSIVE)
 PARENT = {WRITING: State.HEAD_DOWN, RESTING: State.HEAD_DOWN,
           LAPTOP_ACTIVE: State.UNKNOWN, LAPTOP_PASSIVE: State.UNKNOWN}
@@ -108,19 +112,36 @@ def _episodes(times: Sequence[float], flags: Sequence[bool], gap: float) -> list
     return runs
 
 
-def _longest_hold(times: Sequence[float], idx: Sequence[int], ok: Sequence[bool], gap: float) -> float:
-    """Longest time span of consecutive (gap-tolerant) episode frames that satisfy `ok`."""
+def _longest_hold(times: Sequence[float], idx: Sequence[int], ok: Sequence[bool], gap: float,
+                  max_break: float) -> float:
+    """Longest span of episode frames that satisfy `ok`. Frames that fail `ok` may interrupt it for
+    up to `max_break` seconds; missing frames (other states, absence) for up to `gap`."""
     best = 0.0
     start = last = None
+    failed = False
     for i in idx:
-        if ok[i]:
-            if start is None or times[i] - times[last] > gap:
-                start = i
-            last = i
-            best = max(best, times[i] - times[start])
-        else:
-            start = last = None
+        if not ok[i]:
+            failed = True
+            continue
+        if start is None or times[i] - times[last] > (max_break if failed else gap):
+            start = i
+        last, failed = i, False
+        best = max(best, times[i] - times[start])
     return best
+
+
+def _still(frames: Sequence[PersonFrame], limit: float) -> list[bool]:
+    """Median known body activity within STILL_WINDOW (centred) <= limit; unknown counts as still."""
+    out = []
+    lo = hi = 0
+    for f in frames:
+        while frames[lo].t < f.t - STILL_WINDOW / 2:
+            lo += 1
+        while hi < len(frames) and frames[hi].t <= f.t + STILL_WINDOW / 2:
+            hi += 1
+        vals = [g.body_activity for g in frames[lo:hi] if g.body_activity is not None]
+        out.append(not vals or median(vals) <= limit)
+    return out
 
 
 def assign_subs(frames: Sequence[PersonFrame], thresholds: ClassThresholds = ClassThresholds()) -> list[str]:
@@ -138,11 +159,11 @@ def assign_subs(frames: Sequence[PersonFrame], thresholds: ClassThresholds = Cla
 
     # resting: head down, not writing
     down = [f.state == State.HEAD_DOWN and not writing[i] for i, f in enumerate(frames)]
-    sleeping = [f.sleep_pose and (f.body_activity is None or f.body_activity <= th.sleep_max_activity)
-                for f in frames]
+    still = _still(frames, th.sleep_max_activity)
+    sleeping = [f.sleep_pose and still[i] for i, f in enumerate(frames)]
     for ep in _episodes(times, down, th.rest_gap_seconds):
         duration = times[ep[-1]] - times[ep[0]]
-        held = _longest_hold(times, ep, sleeping, th.rest_gap_seconds)
+        held = _longest_hold(times, ep, sleeping, th.rest_gap_seconds, th.sleep_break_seconds)
         if duration >= th.rest_minutes * 60 - 1e-9 or held >= th.sleep_pose_seconds - 1e-9:
             for i in ep:
                 subs[i] = RESTING
@@ -176,11 +197,11 @@ def assign_subs(frames: Sequence[PersonFrame], thresholds: ClassThresholds = Cla
 def apply_leaning_back(frames: Sequence[PersonFrame], subs: Sequence[str],
                        max_activity: float) -> list[State]:
     """State per frame after the leaning-back rule: UNKNOWN + leaning back -> ATTENTIVE unless
-    resting / laptop_passive, turned around, out of seat, or body activity > max_activity.
+    a laptop is at hand, resting / laptop_passive, turned around, out of seat, or body activity > max_activity.
     Only UNKNOWN is overridden. `subs` are the frames' sub-labels (same order)."""
     out = []
     for f, sub in zip(frames, subs):
-        if (f.state == State.UNKNOWN and f.leaning_back is True
+        if (f.state == State.UNKNOWN and f.leaning_back is True and not f.laptop
                 and sub not in (RESTING, LAPTOP_PASSIVE) and not f.turned_back
                 and not f.out_of_seat
                 and (f.body_activity is None or f.body_activity <= max_activity)):

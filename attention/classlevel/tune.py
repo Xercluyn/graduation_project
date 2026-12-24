@@ -114,6 +114,7 @@ class Session:
 # the memo keys below; any other (or new) field is part of the key, so the cache cannot go stale.
 EPISODE_FIELDS = frozenset({
     "writing_motion_min", "writing_motion_max", "sleep_max_activity", "sleep_pose_seconds",
+    "sleep_break_seconds",
     "rest_minutes", "rest_gap_seconds", "laptop_hand_motion_min", "active_window_seconds",
     "passive_minutes",
 })

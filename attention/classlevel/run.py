@@ -32,7 +32,7 @@ Behaviours mined from a live-class video, meanings decided by the user (2026-12-
   out of seat   standing / walking (seat-based rise, or a seat-free upright thigh) = a neutral
                 category of its own: never participation, not off-task.
   leaning back  an UNKNOWN frame with the head upright becomes ATTENTIVE (focused on the own task)
-                unless resting, laptop_passive (hands off for minutes), turned around, out of seat,
+                unless a laptop is at hand, resting, laptop_passive (hands off for minutes), turned around, out of seat,
                 or fidgeting (body activity > --max-activity) -- `episodes.apply_leaning_back`,
                 applied after the sub-labels per tracked person. Also counts as participation.
 peer (the turn part), leaning back and out of seat are judged against each person's OWN usual
