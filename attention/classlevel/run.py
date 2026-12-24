@@ -420,7 +420,7 @@ def run(args, on_frame=None, should_stop=None) -> int:
                 continue
             det = detector.detect(frame, track=False)
             objects = [det.assignments.get(i, []) for i in range(len(det.persons))]
-            details = [frame_detail(p.keypoints, objects[i], thresholds)
+            details = [frame_detail(p.keypoints, objects[i], thresholds, p.box[2] - p.box[0])
                        for i, p in enumerate(det.persons)]
             # a head-down person is not "facing the laptop" they are not using (front view: all labels)
             object_labels = [

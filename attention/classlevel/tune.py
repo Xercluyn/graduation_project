@@ -92,6 +92,10 @@ class SubjectFrame:
     expected: State | None = None  # None = unscored (before start / grace / after the protocol)
     tag: str = ""
 
+    @property
+    def box_width(self) -> float | None:
+        return None if self.box is None else self.box[2] - self.box[0]
+
 
 @dataclass
 class Session:
@@ -210,9 +214,9 @@ def _main_states(session: Session, th: ClassThresholds) -> list[State]:
     labels = session.cached(("labels", th.view, th.keyboard_margin), lambda: [
         set() if f.kpts is None else used_labels(f.kpts, f.objects, th) for f in session.frames])
     if th.view != "back":
-        return [State.ABSENT if f.kpts is None else label_person(f.kpts, lb, th)
+        return [State.ABSENT if f.kpts is None else label_person(f.kpts, lb, th, f.box_width)
                 for f, lb in zip(session.frames, labels)]
-    poses = session.cached("poses", lambda: [None if f.kpts is None else back_pose(f.kpts)
+    poses = session.cached("poses", lambda: [None if f.kpts is None else back_pose(f.kpts, f.box_width)
                                              for f in session.frames])
     return [State.ABSENT if f.kpts is None else label_back_pose(pose, lb, th)
             for f, pose, lb in zip(session.frames, poses, labels)]
@@ -221,7 +225,7 @@ def _main_states(session: Session, th: ClassThresholds) -> list[State]:
 def _person_frames(session: Session, th: ClassThresholds) -> list:
     """`run.person_frame` per sampled frame (None = nobody detected)."""
     details = session.cached(("details", _key(th, DETAIL_SKIP)), lambda: [
-        None if f.kpts is None else frame_detail(f.kpts, f.objects, th)
+        None if f.kpts is None else frame_detail(f.kpts, f.objects, th, f.box_width)
         for f in session.frames])
 
     def raw():
